@@ -5,7 +5,7 @@
 | Environnement | Projet Firebase | Usage |
 |---|---|---|
 | émulateurs | `demo-teliya-local` | développement local sans cloud |
-| staging | `teliya-staging` | validation cloud avant production |
+| staging | `teliya-staging-36e37` | validation cloud avant production |
 | production | `monbillet-95b77` | utilisateurs et données réelles |
 
 La source des alias est `.firebaserc`. Aucun projet `default` n’est utilisé. Toute commande Firebase de déploiement doit fournir explicitement `--project staging` ou `--project prod`.
@@ -23,7 +23,7 @@ Les variables `VITE_FIREBASE_*` sont obligatoires. `VITE_USE_EMULATORS` et `VITE
 ## Commandes sûres
 
 - `npm run dev` : mode développement; bloqué si le fichier local cible prod.
-- `npm run dev:staging` : charge `.env.staging.local`, exige `teliya-staging` pour le messaging worker.
+- `npm run dev:staging` : charge `.env.staging.local`, exige `teliya-staging-36e37` pour le messaging worker.
 - `npm run dev:emulators` : charge `.env.emulators.local`; exige `demo-teliya-local` et connecte les émulateurs.
 - `npm run build:staging` : build staging sans déploiement.
 - `npm run build:prod` : build production sans déploiement.

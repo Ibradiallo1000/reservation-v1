@@ -42,7 +42,7 @@ Interdictions maintenues:
 Nom Firebase cible:
 
 ```text
-teliya-staging
+teliya-staging-36e37
 ```
 
 Nom d'affichage recommande:
@@ -61,22 +61,22 @@ Ce projet doit etre totalement separe de la production:
 
 ```text
 Production actuelle: monbillet-95b77
-Staging cible:       teliya-staging
+Staging cible:       teliya-staging-36e37
 ```
 
 ### Verification de disponibilite
 
-La disponibilite definitive du project ID `teliya-staging` doit etre confirmee au moment de la creation dans Firebase Console ou via une commande de verification approuvee.
+La disponibilite definitive du project ID `teliya-staging-36e37` doit etre confirmee au moment de la creation dans Firebase Console ou via une commande de verification approuvee.
 
 Cette phase ne doit pas tenter une creation automatique du projet pour tester la disponibilite.
 
 Statut actuel dans ce plan:
 
 ```text
-teliya-staging est le nom definitif recommande, sous reserve de disponibilite Firebase au moment de la creation.
+teliya-staging-36e37 est le nom definitif recommande, sous reserve de disponibilite Firebase au moment de la creation.
 ```
 
-### Alternatives si `teliya-staging` est indisponible
+### Alternatives si `teliya-staging-36e37` est indisponible
 
 Alternatives propres, par ordre de preference:
 
@@ -109,7 +109,7 @@ Structure `.firebaserc` future proposee:
 {
   "projects": {
     "prod": "monbillet-95b77",
-    "staging": "teliya-staging"
+    "staging": "teliya-staging-36e37"
   }
 }
 ```
@@ -118,7 +118,7 @@ Structure `.firebaserc` future proposee:
 
 ```text
 prod    -> monbillet-95b77
-staging -> teliya-staging
+staging -> teliya-staging-36e37
 ```
 
 ### Alias non retenus
@@ -204,7 +204,7 @@ Regles:
 
 - doit utiliser les emulateurs;
 - ne doit pas pointer vers `monbillet-95b77`;
-- ne doit pas pointer vers `teliya-staging` pour le developpement quotidien;
+- ne doit pas pointer vers `teliya-staging-36e37` pour le developpement quotidien;
 - ne doit contenir aucune donnee sensible de production.
 
 ### `.env.staging`
@@ -231,8 +231,8 @@ Contenu cible:
 
 ```env
 VITE_FIREBASE_API_KEY=
-VITE_FIREBASE_AUTH_DOMAIN=teliya-staging.firebaseapp.com
-VITE_FIREBASE_PROJECT_ID=teliya-staging
+VITE_FIREBASE_AUTH_DOMAIN=teliya-staging-36e37.firebaseapp.com
+VITE_FIREBASE_PROJECT_ID=teliya-staging-36e37
 VITE_FIREBASE_STORAGE_BUCKET=
 VITE_FIREBASE_MESSAGING_SENDER_ID=
 VITE_FIREBASE_APP_ID=
@@ -330,7 +330,7 @@ VITE_APP_VERSION
 Nom recommande:
 
 ```text
-teliya-staging
+teliya-staging-36e37
 ```
 
 Nom d'affichage:
@@ -348,7 +348,7 @@ validation fonctionnelle et technique avant production
 Projet Firebase associe:
 
 ```text
-teliya-staging
+teliya-staging-36e37
 ```
 
 ### Site production
@@ -407,7 +407,7 @@ VITE_APP_VERSION
 Valeurs logiques staging:
 
 ```text
-VITE_FIREBASE_PROJECT_ID=teliya-staging
+VITE_FIREBASE_PROJECT_ID=teliya-staging-36e37
 VITE_USE_EMULATORS=false
 VITE_APPCHECK_DEBUG=false
 ```
@@ -443,7 +443,7 @@ Utiliser d'abord le domaine Netlify par defaut, puis ajouter staging.teliya.app 
 
 ## 5. Services Firebase
 
-### Services a activer dans `teliya-staging`
+### Services a activer dans `teliya-staging-36e37`
 
 #### Firestore
 
@@ -774,7 +774,7 @@ Cette checklist est pour la phase future validee. Ne rien executer pendant la Ph
 - [ ] confirmer que le depot Git est propre;
 - [ ] confirmer le commit de reference;
 - [ ] confirmer que la production reste `monbillet-95b77`;
-- [ ] confirmer le nom `teliya-staging`;
+- [ ] confirmer le nom `teliya-staging-36e37`;
 - [ ] verifier la disponibilite du project ID dans Firebase Console;
 - [ ] valider l'alternative si le nom est indisponible;
 - [ ] confirmer la region Firestore avant activation;
@@ -783,7 +783,7 @@ Cette checklist est pour la phase future validee. Ne rien executer pendant la Ph
 
 ### Creation Firebase
 
-- [ ] creer le projet Firebase `teliya-staging`;
+- [ ] creer le projet Firebase `teliya-staging-36e37`;
 - [ ] activer Firestore en mode Native;
 - [ ] activer Authentication;
 - [ ] activer Storage;
@@ -817,10 +817,10 @@ Cette checklist est pour la phase future validee. Ne rien executer pendant la Ph
 
 Apres creation reelle du staging:
 
-- [ ] verifier que le projet Firebase visible est bien `teliya-staging`;
+- [ ] verifier que le projet Firebase visible est bien `teliya-staging-36e37`;
 - [ ] verifier que le projet production reste intact;
 - [ ] verifier que `.firebaserc` ne pointe plus production via `default`;
-- [ ] verifier que les variables staging pointent vers `teliya-staging`;
+- [ ] verifier que les variables staging pointent vers `teliya-staging-36e37`;
 - [ ] verifier que Netlify Staging ne contient aucune variable production;
 - [ ] verifier que Netlify Production n'a pas ete modifie;
 - [ ] verifier que Auth staging accepte les domaines staging;
@@ -837,7 +837,7 @@ Apres creation reelle du staging:
 ### Validation environnement
 
 - [ ] l'application locale utilise les emulateurs;
-- [ ] l'application staging utilise `teliya-staging`;
+- [ ] l'application staging utilise `teliya-staging-36e37`;
 - [ ] l'application production utilise `monbillet-95b77`;
 - [ ] aucun environnement ne depend d'un alias `default`;
 - [ ] les variables `VITE_USE_EMULATORS` sont coherentes:
@@ -894,7 +894,7 @@ A executer seulement apres creation et configuration complete:
 Nom Firebase cible:
 
 ```text
-teliya-staging
+teliya-staging-36e37
 ```
 
 Fallback si indisponible:
@@ -907,13 +907,13 @@ Alias cibles:
 
 ```text
 prod    -> monbillet-95b77
-staging -> teliya-staging
+staging -> teliya-staging-36e37
 ```
 
 Site Netlify staging cible:
 
 ```text
-teliya-staging
+teliya-staging-36e37
 ```
 
 Services Firebase staging:

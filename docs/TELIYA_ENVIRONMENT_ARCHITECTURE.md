@@ -202,7 +202,7 @@ Justification:
 
 Options comparees:
 
-#### Option 1 - `teliya-staging`
+#### Option 1 - `teliya-staging-36e37`
 
 Avantages:
 
@@ -243,7 +243,7 @@ Inconvenients:
 Projet Firebase staging recommande:
 
 ```text
-teliya-staging
+teliya-staging-36e37
 ```
 
 Nom logique:
@@ -314,8 +314,8 @@ Exemple:
 ```json
 {
   "projects": {
-    "default": "teliya-staging",
-    "staging": "teliya-staging",
+    "default": "teliya-staging-36e37",
+    "staging": "teliya-staging-36e37",
     "prod": "monbillet-95b77"
   }
 }
@@ -343,7 +343,7 @@ Exemple:
 ```json
 {
   "projects": {
-    "staging": "teliya-staging",
+    "staging": "teliya-staging-36e37",
     "prod": "monbillet-95b77"
   }
 }
@@ -366,7 +366,7 @@ Inconvenients:
 Alias Firebase definitifs:
 
 ```text
-staging -> teliya-staging
+staging -> teliya-staging-36e37
 prod    -> monbillet-95b77
 ```
 
@@ -464,7 +464,7 @@ Configuration de validation cloud non production.
 
 Contenu:
 
-- configuration Firebase Web App du projet `teliya-staging`;
+- configuration Firebase Web App du projet `teliya-staging-36e37`;
 - `VITE_USE_EMULATORS=false`;
 - cles App Check staging si activees;
 - variables propres au site Netlify staging.
@@ -625,7 +625,7 @@ Staging:
 ```text
 site: teliya-staging
 branche: staging ou release candidate validee
-Firebase: teliya-staging
+Firebase: teliya-staging-36e37
 donnees: fictives
 ```
 
@@ -680,7 +680,7 @@ Projet Firebase cloud separe
 Nom recommande:
 
 ```text
-teliya-staging
+teliya-staging-36e37
 ```
 
 Services:
@@ -1205,13 +1205,13 @@ La Phase 1.3.2 pourra creer ou preparer, apres validation explicite:
 1. Le projet Firebase staging
 
 ```text
-teliya-staging
+teliya-staging-36e37
 ```
 
 2. Les alias Firebase
 
 ```text
-staging -> teliya-staging
+staging -> teliya-staging-36e37
 prod    -> monbillet-95b77
 ```
 
@@ -1226,7 +1226,7 @@ prod    -> monbillet-95b77
 Nom recommande:
 
 ```text
-teliya-staging
+teliya-staging-36e37
 ```
 
 5. Les procedures de deploiement staging
@@ -1307,14 +1307,14 @@ Architecture definitive:
 
 ```text
 LOCAL     -> Firebase Emulator Suite -> demo-teliya-local
-STAGING   -> Firebase cloud          -> teliya-staging
+STAGING   -> Firebase cloud          -> teliya-staging-36e37
 PRODUCTION-> Firebase cloud          -> monbillet-95b77
 ```
 
 Alias Firebase definitifs:
 
 ```text
-staging -> teliya-staging
+staging -> teliya-staging-36e37
 prod    -> monbillet-95b77
 ```
 

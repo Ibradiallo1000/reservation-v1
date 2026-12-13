@@ -8,9 +8,9 @@ Aucun deploiement Firebase n'a ete execute pendant la Phase 1.3.6.
 
 ## Cloture Phase 1.3.8
 
-Le deploiement des regles Firestore est confirme sur le projet staging `teliya-staging`.
+Le deploiement des regles Firestore est confirme sur le projet staging `teliya-staging-36e37`.
 
-Le deploiement des index Firestore est confirme sur le projet staging `teliya-staging`.
+Le deploiement des index Firestore est confirme sur le projet staging `teliya-staging-36e37`.
 
 Le nettoyage des index a supprime 6 faux index composites a champ unique et le doublon exact `tripAssignments`.
 
@@ -30,10 +30,10 @@ La mise a niveau Java 21 sera traitee dans une phase dediee d'outillage.
 
 Isolation staging avant deploiement applicatif:
 
-- scripts Firebase staging verrouilles sur `--project teliya-staging`;
+- scripts Firebase staging verrouilles sur `--project teliya-staging-36e37`;
 - suppression des deploys Functions sans projet explicite;
 - build staging force via `npm run build:staging`;
-- `npm run build:staging` nettoie `dist`, exige `.env.staging.local` et refuse tout projectId different de `teliya-staging`;
+- `npm run build:staging` nettoie `dist`, exige `.env.staging.local` et refuse tout projectId different de `teliya-staging-36e37`;
 - service worker Firebase Messaging genere depuis les variables staging;
 - Functions frontend initialisees sur la region `europe-west1`;
 - scripts admin locaux refuses si le compte de service pointe vers `monbillet-95b77`;
@@ -55,7 +55,7 @@ Validations Phase 1.3.10:
 
 ```text
 Alias Firebase: staging
-Projet Firebase: teliya-staging
+Projet Firebase: teliya-staging-36e37
 ```
 
 La production reste:
@@ -91,7 +91,7 @@ npm run deploy:rules:staging
 Cette commande doit cibler explicitement:
 
 ```text
---project teliya-staging
+--project teliya-staging-36e37
 ```
 
 ## Deploiement des index
@@ -105,7 +105,7 @@ npm run deploy:indexes:staging
 Cette commande doit cibler explicitement:
 
 ```text
---project teliya-staging
+--project teliya-staging-36e37
 ```
 
 ## Ordre recommande
@@ -146,7 +146,7 @@ firebase deploy --only firestore:indexes
 Toute commande de deploiement doit contenir explicitement:
 
 ```text
---project teliya-staging
+--project teliya-staging-36e37
 ```
 
 ou, dans une phase production separee et validee:
@@ -176,7 +176,7 @@ Principe:
 1. Identifier le commit stable a restaurer.
 2. Revenir au contenu versionne de `firestore.rules` et/ou `firestore.indexes.json`.
 3. Relancer les tests Rules Emulator.
-4. Redeployer explicitement vers staging avec `--project teliya-staging`.
+4. Redeployer explicitement vers staging avec `--project teliya-staging-36e37`.
 
 Exemples futurs, non executes pendant cette phase:
 
@@ -198,4 +198,4 @@ Elles sont recensees dans:
 docs/FIREBASE_PROJECT_ALIASES.md
 ```
 
-Les scripts actifs staging doivent utiliser `--project teliya-staging`.
+Les scripts actifs staging doivent utiliser `--project teliya-staging-36e37`.

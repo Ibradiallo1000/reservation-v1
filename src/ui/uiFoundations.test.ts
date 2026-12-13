@@ -29,10 +29,10 @@ describe("UI foundations", () => {
   });
 
   it("affiche staging et masque la production", () => {
-    const staging = renderToStaticMarkup(React.createElement(EnvironmentIndicator, { info: { environment: "staging", projectId: "teliya-staging", transport: "cloud", isLocalHost: true, isProductionProject: false } }));
+    const staging = renderToStaticMarkup(React.createElement(EnvironmentIndicator, { info: { environment: "staging", projectId: "teliya-staging-36e37", transport: "cloud", isLocalHost: true, isProductionProject: false } }));
     const production = renderToStaticMarkup(React.createElement(EnvironmentIndicator, { info: { environment: "production", projectId: "monbillet-95b77", transport: "cloud", isLocalHost: false, isProductionProject: true } }));
     expect(staging).toContain("STAGING");
-    expect(staging).toContain("teliya-staging");
+    expect(staging).toContain("teliya-staging-36e37");
     expect(production).toBe("");
   });
 });

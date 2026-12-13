@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 
-export const STAGING_PROJECT_ID = "teliya-staging";
+export const STAGING_PROJECT_ID = "teliya-staging-36e37";
 export const PRODUCTION_PROJECT_ID = "monbillet-95b77";
 export const SUPPORTED_CODES = Object.freeze(["BJ", "BF", "CV", "CI", "GM", "GH", "GN", "GW", "LR", "ML", "MR", "NE", "NG", "SN", "SL", "TG"]);
 

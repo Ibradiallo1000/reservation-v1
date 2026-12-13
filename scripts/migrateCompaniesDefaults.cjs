@@ -3,7 +3,7 @@
 // Met à jour TOUTES les compagnies pour ajouter les champs par défaut manquants.
 
 const admin = require('firebase-admin');
-const STAGING_PROJECT_ID = 'teliya-staging';
+const STAGING_PROJECT_ID = 'teliya-staging-36e37';
 const PRODUCTION_PROJECT_ID = 'monbillet-95b77';
 
 function loadStagingServiceAccount() {

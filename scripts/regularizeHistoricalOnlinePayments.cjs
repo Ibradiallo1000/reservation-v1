@@ -4,7 +4,7 @@
 const admin = require("firebase-admin");
 const fs = require("node:fs");
 
-const STAGING_PROJECT_ID = "teliya-staging";
+const STAGING_PROJECT_ID = "teliya-staging-36e37";
 const PRODUCTION_PROJECT_ID = "monbillet-95b77";
 const COMPANY_ID = "e1zx7bz0Pl1IPVPt2ne4";
 const AGENCY_ID = "lYAeJSWBrlybs2k9Rspf";

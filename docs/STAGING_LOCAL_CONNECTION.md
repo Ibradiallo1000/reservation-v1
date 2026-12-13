@@ -1,6 +1,6 @@
 # TELIYA - Connexion locale au projet Firebase Staging
 
-Ce document explique comment connecter localement Teliya au projet Firebase staging `teliya-staging`.
+Ce document explique comment connecter localement Teliya au projet Firebase staging `teliya-staging-36e37`.
 
 Le fichier local a utiliser est:
 
@@ -13,7 +13,7 @@ Ce fichier est ignore par Git et ne doit jamais etre committe.
 ## Recuperer la configuration Web Firebase
 
 1. Ouvrir Firebase Console.
-2. Aller dans le projet `teliya-staging`.
+2. Aller dans le projet `teliya-staging-36e37`.
 3. Ouvrir les parametres du projet.
 4. Descendre jusqu'a la section `Vos applications`.
 5. Choisir l'application Web `Teliya Staging Web`.
@@ -68,7 +68,7 @@ Vite charge alors les fichiers d'environnement du mode staging, notamment:
 Apres avoir renseigne `.env.staging.local`, verifier que l'application utilise:
 
 ```text
-VITE_FIREBASE_PROJECT_ID=teliya-staging
+VITE_FIREBASE_PROJECT_ID=teliya-staging-36e37
 ```
 
 Le staging doit rester separe de la production.

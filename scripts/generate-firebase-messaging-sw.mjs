@@ -52,8 +52,8 @@ if (missingVariables.length > 0) {
 
 const projectId = env.VITE_FIREBASE_PROJECT_ID.trim();
 
-if (mode === "staging" && projectId !== "teliya-staging") {
-  fail("Firebase Messaging SW: le mode staging doit utiliser le projet teliya-staging.");
+if (mode === "staging" && projectId !== "teliya-staging-36e37") {
+  fail("Firebase Messaging SW: le mode staging doit utiliser le projet teliya-staging-36e37.");
 }
 
 let content = readFileSync(templatePath, "utf8");

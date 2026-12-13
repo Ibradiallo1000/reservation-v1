@@ -13,14 +13,14 @@ monbillet-95b77
 Staging:
 
 ```text
-teliya-staging
+teliya-staging-36e37
 ```
 
 ## Alias locaux
 
 ```text
 prod    -> monbillet-95b77
-staging -> teliya-staging
+staging -> teliya-staging-36e37
 ```
 
 ## Pourquoi `default` est supprime
@@ -92,7 +92,7 @@ Projets confirmes:
 Production: monbillet-95b77
 Project Number: 337289733382
 
-Staging: teliya-staging
+Staging: teliya-staging-36e37
 Project Number: 829946317608
 ```
 

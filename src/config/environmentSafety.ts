@@ -2,7 +2,7 @@ const PRODUCTION_PROJECT_ID = ["monbillet", "95b77"].join("-");
 
 export const FIREBASE_PROJECTS = {
   production: PRODUCTION_PROJECT_ID,
-  staging: "teliya-staging",
+  staging: "teliya-staging-36e37",
   local: "demo-teliya-local",
 } as const;
 

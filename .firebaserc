@@ -1,6 +1,6 @@
 {
   "projects": {
     "prod": "monbillet-95b77",
-    "staging": "teliya-staging"
+    "staging": "teliya-staging-36e37"
   }
 }
