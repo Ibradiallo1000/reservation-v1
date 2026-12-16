@@ -28,34 +28,32 @@ describe("marketplace real-data selectors", () => {
 
   it("keeps only active published companies with a usable slug", () => {
     const companies = filterPublicCompanies([
-      { id: "c1", nom: "Alpha", slug: "alpha", status: "actif", publicPageEnabled: true, logoUrl: "https://img.test/a.png", privateEmail: "hidden@test" },
-      { id: "c2", nom: "Inactive", slug: "inactive", status: "inactif", publicPageEnabled: true },
+      { id: "c1", nom: "Alpha", slug: "alpha", status: "actif", publicPageEnabled: true, onlineBookingEnabled: true, logoUrl: "https://img.test/a.png", privateEmail: "hidden@test" },
+      { id: "c2", nom: "Inactive", slug: "inactive", status: "inactif", publicPageEnabled: true, onlineBookingEnabled: true },
       { id: "c3", nom: "Private", slug: "private", status: "actif", publicPageEnabled: false },
-      { id: "c4", nom: "No slug", status: "actif", publicPageEnabled: true },
+      { id: "c4", nom: "No slug", status: "actif", publicPageEnabled: true, onlineBookingEnabled: true },
     ], trips);
     expect(companies).toEqual([{ companyId: "c1", name: "Alpha", slug: "alpha", logoUrl: "https://img.test/a.png", description: undefined, tripCount: 2 }]);
     expect(companies[0]).not.toHaveProperty("privateEmail");
   });
   it("keeps a published partner without trips and projects its existing country", () => {
-    expect(filterPublicCompanies([{ id: "c5", nom: "Beta", slug: "beta", status: "actif", publicPageEnabled: true, pays: "Côte d’Ivoire" }], []))
+    expect(filterPublicCompanies([{ id: "c5", nom: "Beta", slug: "beta", status: "actif", publicPageEnabled: true, onlineBookingEnabled: true, pays: "Côte d’Ivoire" }], []))
       .toEqual([{ companyId: "c5", name: "Beta", slug: "beta", description: undefined, logoUrl: undefined, tripCount: 0, country: "Côte d’Ivoire", countryCode: "CI" }]);
   });
 });
 
 describe("marketplace search validation", () => {
-  const today = "2026-07-18";
-  it("requires departure, arrival and date", () => {
-    expect(validateMarketplaceSearch("", "", "", today)).toEqual({ departure: expect.any(String), arrival: expect.any(String), date: expect.any(String) });
+
+  it("requires only departure and arrival", () => {
+    expect(validateMarketplaceSearch("", "")).toEqual({ departure: expect.any(String), arrival: expect.any(String) });
   });
-  it("rejects equal cities, past dates and impossible dates", () => {
-    expect(validateMarketplaceSearch("Ségou", "segou", today, today).arrival).toBeTruthy();
-    expect(validateMarketplaceSearch("A", "B", "2026-07-17", today).date).toBeTruthy();
-    expect(validateMarketplaceSearch("A", "B", "2026-02-31", today).date).toBeTruthy();
+  it("rejects equal cities", () => {
+    expect(validateMarketplaceSearch("Ségou", "segou").arrival).toBeTruthy();
   });
   it("accepts a complete valid search", () => {
-    expect(validateMarketplaceSearch("A", "B", "2026-07-20", today)).toEqual({});
+    expect(validateMarketplaceSearch("A", "B")).toEqual({});
   });
   it("rejects typed free text that was not resolved to a public city", () => {
-    expect(validateMarketplaceSearch("Ville inventée", "Ségou", "2026-07-20", today, ["Bamako", "Ségou"]).departure).toBe("Sélectionnez une ville dans la liste.");
+    expect(validateMarketplaceSearch("Ville inventée", "Ségou", ["Bamako", "Ségou"]).departure).toBe("Sélectionnez une ville dans la liste.");
   });
 });

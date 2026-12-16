@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { doc, getDoc, setDoc } from "firebase/firestore";
 import { CheckCircle2, Loader2, Pencil, Save, Star, X } from "lucide-react";
-import { db, dbReady } from "@/firebaseConfig";
+import PackStudio from "./PackStudio";
+import { catalogEnabled } from "./packDraft";
+import { db, dbReady, environmentInfo } from "@/firebaseConfig";
 import {
   PLAN_KEYS,
   SYSTEM_PLANS_DEFAULTS,
@@ -298,6 +300,10 @@ function PlanCard({
 }
 
 export default function PlansManager() {
+  return catalogEnabled(environmentInfo) ? <PackStudio /> : <SystemPlansManager />;
+}
+
+function SystemPlansManager() {
   const [plans, setPlans] = useState<SystemPlansConfig>(SYSTEM_PLANS_DEFAULTS);
   const [loading, setLoading] = useState(true);
   const [savingPlan, setSavingPlan] = useState<SystemPlanId | null>(null);

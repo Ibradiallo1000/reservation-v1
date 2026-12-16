@@ -25,7 +25,7 @@ const ConfidentialitePage: React.FC = () => {
 
   useEffect(() => {
     const fetchCompany = async () => {
-      const q = query(collection(db, 'companies'), where('slug', '==', slug));
+      const q = query(collection(db, 'publicCompanies'), where('slug', '==', slug));
       const snap = await getDocs(q);
       if (!snap.empty) {
         const data = snap.docs[0].data() as CompanyInfo;

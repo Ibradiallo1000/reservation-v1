@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import { deriveMarketplaceCountries, filterMarketplaceByCountry, filterPublicCompanies } from "./marketplaceData";
 
 const raw = [
-  { id: "m", nom: "Mali Bus", slug: "mali-bus", status: "actif", publicPageEnabled: true, pays: "Mali" },
-  { id: "s", nom: "Sénégal Bus", slug: "senegal-bus", status: "actif", publicPageEnabled: true, countryCode: "SN" },
+  { id: "m", nom: "Mali Bus", slug: "mali-bus", status: "actif", publicPageEnabled: true, onlineBookingEnabled: true, pays: "Mali" },
+  { id: "s", nom: "Sénégal Bus", slug: "senegal-bus", status: "actif", publicPageEnabled: true, onlineBookingEnabled: true, countryCode: "SN" },
 ];
 const trips = [
   { companyId: "m", departure: "Bamako", arrival: "Ségou" },

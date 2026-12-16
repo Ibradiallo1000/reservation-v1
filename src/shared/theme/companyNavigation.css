@@ -1,0 +1,30 @@
+/* Shared by company sidebar links, nested items, the mobile sheet and bottom bar.
+   Override the legacy inline active background and dark-mode utility colors together. */
+nav[data-company-nav] {
+  background-color: var(--company-nav-bg) !important;
+}
+
+nav[data-company-nav] :is(a, button) {
+  color: var(--company-nav-fg) !important;
+  background-color: var(--company-nav-bg) !important;
+  transition-property: box-shadow, transform;
+}
+
+nav[data-company-nav] :is(a, button):is(:hover, :focus-visible, [aria-current="page"]) {
+  color: var(--company-nav-selected-fg) !important;
+  background-color: var(--company-nav-selected-bg) !important;
+}
+
+nav[data-company-nav] :is(a, button):focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: -3px;
+}
+
+nav[data-company-nav] :is(a, button) svg {
+  color: inherit;
+}
+
+nav[data-company-nav] .bg-red-500 {
+  color: white;
+  background-color: #b91c1c;
+}

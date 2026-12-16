@@ -1,7 +1,8 @@
+import { updatePublishedCompany } from "@/shared/publicCompany";
 // ✅ ParametresLegauxPage.tsx — gestion multilingue des mentions
 
 import React, { useEffect, useState } from 'react';
-import { doc, getDoc, updateDoc } from 'firebase/firestore';
+import { doc, getDoc } from 'firebase/firestore';
 import { db } from '../../../../firebaseConfig';
 import { useAuth } from '@/contexts/AuthContext';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -42,7 +43,7 @@ const ParametresLegauxPage: React.FC<Props> = ({ companyId }) => {
     setMessage({ text: 'Enregistrement en cours...', type: 'info' });
     try {
       const ref = doc(db, 'companies', user.companyId);
-      await updateDoc(ref, {
+      await updatePublishedCompany(ref, {
         mentionsLegales,
         politiqueConfidentialite,
         conditionsUtilisation,

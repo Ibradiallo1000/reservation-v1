@@ -1,3 +1,4 @@
+import { updatePublishedCompany } from "@/shared/publicCompany";
 // src/pages/AdminModifierCompagniePage.tsx
 import React, { useEffect, useMemo, useState } from "react";
 import { useParams, useNavigate } from "react-router-dom";
@@ -140,7 +141,7 @@ const AdminModifierCompagniePage: React.FC = () => {
     setMessage("");
     try {
       // Compagnie
-      await updateDoc(doc(db, "companies", id), {
+      await updatePublishedCompany(doc(db, "companies", id), {
         nom: nom.trim(),
         slug: slug.trim(),
         email: email.trim() || null,

@@ -169,7 +169,10 @@ const CompagnieLayout: React.FC = () => {
 
   // Subscription status from company data
   const subStatus = (currentCompany as any)?.subscriptionStatus as SubscriptionStatus | undefined;
-  const trialEndsAtRaw = (currentCompany as any)?.trialEndsAt;
+  const contract = (currentCompany as any)?.subscription;
+  const trialEndsAtRaw = contract?.versionId && contract.status === "trial" && contract.currentPeriodStart instanceof Timestamp
+    ? new Date(contract.currentPeriodStart.toMillis() + contract.snapshot.trialDurationDays * 86400000)
+    : (currentCompany as any)?.trialEndsAt;
   const trialEndsAt = trialEndsAtRaw instanceof Timestamp
     ? trialEndsAtRaw.toDate()
     : trialEndsAtRaw instanceof Date
@@ -221,6 +224,7 @@ const CompagnieLayout: React.FC = () => {
     <CurrencyProvider currency={(currentCompany as any)?.devise}>
       <div className={darkMode ? "agency-dark" : ""} style={cssVars}>
         <InternalLayout
+          companyNavigation
           sections={sections}
           role={(user as any)?.role || "admin_compagnie"}
           userName={user?.displayName || undefined}

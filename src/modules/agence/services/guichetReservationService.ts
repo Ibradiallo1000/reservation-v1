@@ -6,6 +6,7 @@
  * 🔐 SECURITE: La seule source de vérité pour l'utilisateur est auth.currentUser.uid
  */
 
+import { releaseExpiredHolds } from "@/modules/compagnie/tripInstances/onlineReservationHolds";
 import {
   collection,
   doc,
@@ -660,6 +661,7 @@ export async function createGuichetReservation(
   let resultReservationId = newId;
   let isNewReservation = true;
   const operationPlans = await loadOperationPlanSettings();
+  if (tripInstanceIdForHold) await releaseExpiredHolds(params.companyId, tripInstanceIdForHold);
 
   try {
     await runTransaction(db, async (tx) => {
@@ -730,7 +732,7 @@ export async function createGuichetReservation(
 
 
       // Phase WRITES : à partir d’ici, aucun tx.get ne doit être exécuté
-      await assertAndIncrementOperationInTransaction(tx, companyRef, operationPlans);
+      await assertAndIncrementOperationInTransaction(tx, companyRef, { kind: "guichet", id: newId, agencyId: params.agencyId }, operationPlans);
 
       if (tiRef && tiSnap) {
         bookSeatsOnTripInstanceInTransaction(tx, tiRef, tiSnap, seats, {

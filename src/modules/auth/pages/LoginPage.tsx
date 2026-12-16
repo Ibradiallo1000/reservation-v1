@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   signInWithEmailAndPassword,
   setPersistence,
@@ -8,10 +8,10 @@ import {
 import {
   auth,
   db,
-  logAuthConfigCheck,
-  checkFirebaseAuthConnectivity,
 } from "@/firebaseConfig";
-import { doc, getDoc } from "firebase/firestore";
+import { ResumeActivation } from "./ResumeActivation";
+import { useAuth } from "@/contexts/AuthContext";
+import { doc, getDocFromServer } from "firebase/firestore";
 import { useNavigate, useLocation } from "react-router-dom";
 import { TENANT_MISMATCH_ERROR } from "../components/TenantGuard";
 import type { Company } from "@/types/companyTypes";
@@ -19,6 +19,8 @@ import { getPublicPathBase } from "@/modules/compagnie/public/utils/subdomain";
 import {
   Mail,
   Lock,
+  Eye,
+  EyeOff,
   ArrowRight,
   ArrowLeft,
   Loader2,
@@ -50,6 +52,18 @@ const LoginPage: React.FC<LoginPageProps> = ({ company }) => {
   const [step, setStep] = useState<"email" | "password">("email");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const passwordToggle = (
+    <button
+      type="button"
+      aria-label={showPassword ? "Masquer le mot de passe" : "Afficher le mot de passe"}
+      className="absolute right-1 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center rounded-lg text-slate-500 hover:text-slate-800 focus-visible:ring-2 focus-visible:ring-slate-400"
+      onMouseDown={(event) => event.preventDefault()}
+      onClick={() => setShowPassword((visible) => !visible)}
+    >
+      {showPassword ? <EyeOff size={20} aria-hidden /> : <Eye size={20} aria-hidden />}
+    </button>
+  );
   const [remember, setRemember] = useState(true);
 
   const [error, setError] = useState(
@@ -60,6 +74,25 @@ const LoginPage: React.FC<LoginPageProps> = ({ company }) => {
   const [loading, setLoading] = useState(false);
 
   const hasNavigated = useRef(false);
+  const { user, loading: authLoading } = useAuth();
+  const [activationUid, setActivationUid] = useState<string | null>(null);
+  const [destination, setDestination] = useState<{
+    uid: string; role: string; companyId: string; agencyId: string; path: string;
+  } | null>(null);
+
+  // Wait for the same identity and tenant in the context used by the protected routes.
+  useEffect(() => {
+    if (!destination || authLoading || hasNavigated.current) return;
+    if (auth.currentUser?.uid !== destination.uid || user?.uid !== destination.uid ||
+        user.role !== destination.role || (user.companyId ?? "") !== destination.companyId ||
+        (user.agencyId ?? "") !== destination.agencyId) {
+      setDestination(null);
+      setError("Le profil chargé ne correspond pas à la session. Réessayez la connexion.");
+      return;
+    }
+    hasNavigated.current = true;
+    nav(destination.path, { replace: true });
+  }, [destination, authLoading, user, nav]);
 
   const handleEmail = useCallback((e: React.FormEvent) => {
     e.preventDefault();
@@ -73,42 +106,36 @@ const LoginPage: React.FC<LoginPageProps> = ({ company }) => {
 
   const handleLogin = useCallback(async (e: React.FormEvent) => {
     e.preventDefault();
-    if (hasNavigated.current) return;
+    setShowPassword(false);
+    if (hasNavigated.current || loading || destination) return;
+    setActivationUid(null);
 
     setError("");
     setLoading(true);
 
-    const stepLog = (step: string) => {
-      console.info("[LoginPage] step:", step, new Date().toISOString());
-    };
-
     try {
-      stepLog("before setPersistence");
       await setPersistence(
         auth,
         remember ? browserLocalPersistence : browserSessionPersistence
       );
-      stepLog("after setPersistence, before signInWithEmailAndPassword");
 
       const cred = await signInWithEmailAndPassword(
         auth,
         normalizeEmail(email),
         password
       );
-      stepLog("after signInWithEmailAndPassword (Auth OK)");
-
-      let snap = await getDoc(doc(db, "users", cred.user.uid));
-      stepLog("after getDoc(users)");
-      let userData = snap.exists() ? snap.data() : {};
-      let rawRole = userData.role;
-
-      if (!rawRole) {
-        stepLog("pas de rôle encore (invitation en cours?) — attente 2s puis retry getDoc");
-        await new Promise((r) => setTimeout(r, 2000));
-        snap = await getDoc(doc(db, "users", cred.user.uid));
-        userData = snap.exists() ? snap.data() : {};
-        rawRole = userData.role;
+      const snap = await getDocFromServer(doc(db, "users", cred.user.uid));
+      if (auth.currentUser?.uid !== cred.user.uid) {
+        setError("La session a changé. Veuillez vous reconnecter.");
+        return;
       }
+      if (!snap.exists()) {
+        setPassword("");
+        setActivationUid(cred.user.uid);
+        return;
+      }
+      const userData = snap.data();
+      const rawRole = userData.role;
 
       // Legacy: resolve "comptable" before normalization (until migration runs)
       let roleToNormalize = rawRole;
@@ -119,15 +146,8 @@ const LoginPage: React.FC<LoginPageProps> = ({ company }) => {
       }
       const role = normalizeRole(roleToNormalize);
 
-      const companyId = (userData.companyId ?? "") as string;
+      const companyId = String(userData.companyId || userData.compagnieId || "").trim();
       const agencyId = (userData.agencyId ?? "") as string;
-
-      console.info("[LoginPage] post-getDoc:", {
-        role,
-        companyId: companyId || "(empty)",
-        agencyId: agencyId || "(empty)",
-        rawRole,
-      });
 
       if (!role) {
         console.warn("[LoginPage] rôle manquant ou invalide après lecture du profil; raw role:", userData.role);
@@ -136,27 +156,23 @@ const LoginPage: React.FC<LoginPageProps> = ({ company }) => {
         return;
       }
 
-      const destination = getDefaultRouteForRole(role, { companyId, agencyId });
-      const path = destination.status === "ok" ? destination.route : "/role-landing";
-      console.info("[LoginPage] navigating to:", path);
-      hasNavigated.current = true;
-      nav(path, { replace: true });
+      const result = getDefaultRouteForRole(role, { companyId, agencyId });
+      if (result.status === "missing_company" || result.status === "missing_agency") {
+        setError(result.status === "missing_company"
+          ? "Aucune compagnie associée à votre profil. Contactez l’administrateur."
+          : "Aucune agence associée à votre profil. Contactez l’administrateur.");
+        return;
+      }
+      setDestination({ uid: cred.user.uid, role, companyId, agencyId,
+        path: result.status === "ok" ? result.route : "/role-landing" });
     } catch (err: any) {
       const code = err?.code;
-      const message = err?.message || "Erreur inconnue";
-      console.error("❌ LoginPage - Erreur de connexion:", err);
-      console.error("❌ LoginPage - Code:", code, "Message:", message);
-      logAuthConfigCheck();
-
-      hasNavigated.current = false;
-
-      if (code === "auth/network-request-failed") {
-        setError(
-          "Erreur réseau (auth/network-request-failed). Vérifiez votre connexion, les domaines autorisés (Firebase Console > Auth > Paramètres), et que identitytoolkit.googleapis.com / securetoken.googleapis.com ne sont pas bloqués (proxy, pare-feu)."
-        );
-        checkFirebaseAuthConnectivity().then((ok) => {
-          console.info("[LoginPage] Firebase Auth connectivity check:", ok);
-        });
+      if (code === "permission-denied") {
+        setError("Lecture du profil refusée par Firestore. Contactez l’administrateur.");
+      } else if (code === "auth/network-request-failed" || code === "unavailable") {
+        setError("Service de connexion indisponible. Vérifiez votre connexion et réessayez.");
+      } else if (code === "auth/invalid-credential") {
+        setError("Adresse email ou mot de passe incorrect.");
       } else if (code === "auth/wrong-password") {
         setError("Mot de passe incorrect.");
       } else if (code === "auth/user-not-found") {
@@ -166,12 +182,12 @@ const LoginPage: React.FC<LoginPageProps> = ({ company }) => {
       } else if (code === "auth/too-many-requests") {
         setError("Trop de tentatives. Réessayez plus tard.");
       } else {
-        setError(`Connexion impossible: ${message}`);
+        setError("Connexion impossible. Réessayez ou contactez l’administrateur.");
       }
     } finally {
       setLoading(false);
     }
-  }, [email, password, remember, nav]);
+  }, [email, password, remember, loading, destination]);
 
   const displayName = useMemo(() => {
     const p = email.split("@")[0] || "Utilisateur";
@@ -263,6 +279,13 @@ const LoginPage: React.FC<LoginPageProps> = ({ company }) => {
           </div>
         )}
 
+        {activationUid ? (
+          <ResumeActivation uid={activationUid} onBack={() => {
+            setActivationUid(null);
+            setStep("email");
+            setError("");
+          }}/>
+        ) : <>
         {/* Step title */}
         <h2 className="text-lg font-medium text-slate-800 mb-6">
           {step === "email" ? (isCompanyContext ? "Se connecter" : "Connexion") : `Bonjour ${displayName}`}
@@ -303,14 +326,15 @@ const LoginPage: React.FC<LoginPageProps> = ({ company }) => {
                 />
                 <input
                   id="company-login-password"
-                  type="password"
+                  type={showPassword ? "text" : "password"}
                   autoComplete="current-password"
                   required
-                  className="w-full rounded-xl border border-slate-200 py-3 pl-11 pr-4 text-slate-800 placeholder:text-slate-400 focus:border-slate-300 focus:outline-none focus:ring-2 focus:ring-slate-300"
+                  className="w-full rounded-xl border border-slate-200 py-3 pl-11 pr-12 text-slate-800 placeholder:text-slate-400 focus:border-slate-300 focus:outline-none focus:ring-2 focus:ring-slate-300"
                   placeholder="Mot de passe"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                 />
+                {passwordToggle}
               </div>
             </div>
 
@@ -406,9 +430,9 @@ const LoginPage: React.FC<LoginPageProps> = ({ company }) => {
                 />
                 <input
                   id="login-password"
-                  type="password"
+                  type={showPassword ? "text" : "password"}
                   autoComplete="current-password"
-                  className="w-full border border-slate-200 rounded-xl pl-11 pr-4 py-3 text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-300 focus:border-slate-300 transition-shadow"
+                  className="w-full border border-slate-200 rounded-xl pl-11 pr-12 py-3 text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-slate-300 focus:border-slate-300 transition-shadow"
                   placeholder="Mot de passe"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
@@ -416,6 +440,7 @@ const LoginPage: React.FC<LoginPageProps> = ({ company }) => {
                   aria-invalid={!!error}
                   aria-describedby={error ? "login-password-error" : undefined}
                 />
+                {passwordToggle}
               </div>
             </div>
 
@@ -450,7 +475,9 @@ const LoginPage: React.FC<LoginPageProps> = ({ company }) => {
               </label>
               <button
                 type="button"
+                disabled={loading}
                 onClick={() => {
+                  setShowPassword(false);
                   setStep("email");
                   setPassword("");
                   setError("");
@@ -492,6 +519,8 @@ const LoginPage: React.FC<LoginPageProps> = ({ company }) => {
             </div>
           </form>
         )}
+
+        </>}
 
         {isCompanyContext && (
           <>

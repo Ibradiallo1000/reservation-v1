@@ -658,22 +658,13 @@ export async function applyFinancialTransactionInExistingFirestoreTransaction(
   const currency = params.currency ?? "XOF";
 
   const idemRef = idempotencyRef(companyId, uniqueReferenceKey);
-let idemSnap;
-try {
-  idemSnap = await tx.get(idemRef);
-} catch (error: any) {
-  // Si permission denied, on ignore et on continue comme si le doc n'existe pas
-  if (error?.code === 'permission-denied' || error?.message?.includes('Missing or insufficient permissions')) {
-    idemSnap = { exists: () => false } as any;
-  } else {
-    throw error;
+  // An unreadable sentinel cannot be treated as an absent transaction.
+  const idemSnap = await tx.get(idemRef);
+  if (idemSnap.exists()) {
+    const existingId = String(idemSnap.get("transactionId") ?? "");
+    if (!existingId) throw new Error("Référence comptable incomplète.");
+    return { transactionId: existingId, skippedDuplicate: true };
   }
-}
-
-if (idemSnap.exists()) {
-  const existingId = String((idemSnap.data() as { transactionId?: string }).transactionId ?? "");
-  return { transactionId: existingId, skippedDuplicate: true };
-}
   let debitId: string;
   let creditId: string;
   try {
@@ -717,7 +708,6 @@ if (idemSnap.exists()) {
   const creditBal = Number((creditSnap.data() as { balance?: number } | undefined)?.balance ?? 0);
   const debitAfter = debitBal - ledgerAmount;
   const creditAfter = creditBal + ledgerAmount;
-  const newRef = doc(financialTransactionsRef(companyId));
   const kpiChannel = isGuichetChannel(params.paymentChannel, params.source) ? "guichet" : "online";
   const paymentMethod = resolveFinancialPaymentMethod({
     type: params.type,
@@ -732,6 +722,9 @@ if (idemSnap.exists()) {
     && paymentMethod === "mobile_money"
     && isOnlineChannel(params.paymentChannel, params.source)
     && params.referenceType === "payment";
+  const newRef = onlineMobilePayment
+    ? doc(financialTransactionsRef(companyId), `tx_${params.referenceId}_${ledgerAmount}`)
+    : doc(financialTransactionsRef(companyId));
   const onlinePaymentAccountMarker = onlineMobilePayment
     ? { lastOnlinePaymentTransactionId: newRef.id }
     : {};
@@ -786,6 +779,8 @@ if (idemSnap.exists()) {
 
   const paymentProviderStored =
     params.paymentProvider ?? (typeof params.metadata?.provider === "string" ? params.metadata.provider : null);
+  const debitType = ledgerMirrorTypeFromKind(s0.type);
+  const creditType = ledgerMirrorTypeFromKind(s1.type);
   const storedAmount = txTypeNorm === "refund" ? -ledgerAmount : ledgerAmount;
   const payload: FinancialTransactionDoc = {
     type: txTypeNorm,
@@ -797,8 +792,8 @@ if (idemSnap.exists()) {
     reservationId: params.reservationId ?? null,
     debitAccountId: debitId,
     creditAccountId: creditId,
-    debitAccountType: ledgerMirrorTypeFromKind(s0.type),
-    creditAccountType: ledgerMirrorTypeFromKind(s1.type),
+    ...(debitType && { debitAccountType: debitType }),
+    ...(creditType && { creditAccountType: creditType }),
     balanceAfter: creditAfter,
     status: params.status ?? defaultStatusForType(txTypeNorm),
     performedAt: params.performedAt ?? Timestamp.now(),

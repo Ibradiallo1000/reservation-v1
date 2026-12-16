@@ -1,9 +1,11 @@
+import { confirmedDigitalFee } from "@/shared/subscription/revenue";
+import { changeHoldTotal } from "@/modules/compagnie/tripInstances/onlineReservationHolds";
 /**
  * Sync métier lorsque l’opérateur digital valide / rejette un paiement en ligne.
  * La page Digital Cash ne lit pas directement la collection `reservations` : toute la logique est ici.
  */
 
-import { arrayUnion, collection, doc, getDoc, getDocs, serverTimestamp, updateDoc } from "firebase/firestore";
+import { writeBatch, arrayUnion, collection, doc, getDoc, getDocFromServer, getDocs, serverTimestamp, updateDoc } from "firebase/firestore";
 import { db } from "@/firebaseConfig";
 import { createCashTransaction } from "@/modules/compagnie/cash/cashService";
 import { createFinancialTransaction } from "@/modules/compagnie/treasury/financialTransactions";
@@ -15,7 +17,7 @@ import {
   ensureOnlineReservationCommercialActivityLog,
 } from "@/modules/agence/services/reservationStatutService";
 import type { Payment } from "@/types/payment";
-import { confirmPayment, rejectPayment } from "./paymentService";
+import { rejectPayment } from "./paymentService";
 
 function paymentMethodFromProvider(provider: string | undefined | null): string {
   const p = provider?.toLowerCase?.() ?? provider;
@@ -102,16 +104,8 @@ export async function validatePendingOnlinePaymentAndSyncReservation(
     uid,
   });
 
-  try {
-    await confirmPayment(companyId, payment.id, uid);
-  } catch (err) {
-    console.error("[ONLINE_PAYMENT_VALIDATE_PAYMENT_FAILED]", {
-      companyId,
-      paymentId: payment.id,
-      uid,
-      error: err,
-    });
-    throw err;
+  if (payment.companyId !== companyId || payment.channel !== "online" || payment.id !== payment.reservationId) {
+    throw new Error("Paiement non rattaché à cette réservation.");
   }
 
   const reservationRef = doc(
@@ -132,7 +126,7 @@ export async function validatePendingOnlinePaymentAndSyncReservation(
       reservationId: payment.reservationId,
       uid,
     });
-    return;
+    throw new Error("Réservation introuvable.");
   }
 
   const reservationData = reservationSnap.data() as Record<string, unknown>;
@@ -197,19 +191,37 @@ export async function validatePendingOnlinePaymentAndSyncReservation(
     }
   }
 
-  await ensureOnlineReservationCommercialActivityLog(reservationRef);
+  // Re-read committed state on retries. Never post from a stale or historical UI row.
+  const paid = await getDocFromServer(doc(db, "companies", companyId, "payments", payment.id));
+  if (!paid.exists() || paid.get("status") !== "validated" || paid.get("validatedBy") !== uid ||
+      paid.get("amount") !== payment.amount || paid.get("agencyId") !== payment.agencyId ||
+      paid.get("companyId") !== companyId || paid.get("reservationId") !== payment.reservationId ||
+      paid.get("channel") !== "online" || paid.get("currency") !== "XOF") {
+    throw new Error("Paiement à rapprocher par son opérateur.");
+  }
 
-  const latestSnap = await getDoc(reservationRef);
-  const latestData = latestSnap.exists()
-    ? (latestSnap.data() as Record<string, unknown>)
-    : reservationData;
+  const latestSnap = await getDocFromServer(reservationRef);
+  const latestData = latestSnap.data();
+  if (!latestData?.holdId || !latestData.seatsCommittedAt || latestData.validatedBy !== uid ||
+      latestData.companyId !== companyId || latestData.agencyId !== payment.agencyId) {
+    throw new Error("Dossier historique ou incomplet. Rapprochement manuel requis.");
+  }
 
   const montant = Number(latestData?.montant ?? payment.amount ?? 0);
   const paymentAmount = Number(payment.amount ?? 0);
   const paymentMethod = paymentMethodFromProvider(payment.provider);
 
-  if (montant <= 0 || paymentAmount <= 0) return;
+  if (!reservationIsConfirmed(latestData) || montant <= 0 || paymentAmount !== montant || payment.currency !== "XOF") {
+    throw new Error("Rapprochement comptable impossible.");
+  }
 
+  const company = await getDocFromServer(doc(db, "companies", companyId));
+  const fee = confirmedDigitalFee(
+    { channel: paid.get("channel"), status: paid.get("status"), amount: paymentAmount },
+    { confirmed: reservationIsConfirmed(latestData), paid: latestData.paymentStatus === "paid", amount: montant },
+    company.get("subscription")
+  );
+  await ensureOnlineReservationCommercialActivityLog(reservationRef);
   const paymentProvider = await resolveOnlinePaymentProvider(latestData);
 
   await createFinancialTransaction({
@@ -227,6 +239,7 @@ export async function validatePendingOnlinePaymentAndSyncReservation(
     referenceId: payment.id,
     metadata: {
       validatedBy: uid,
+      ...(fee ?? {}),
       accountingScope: "company_mobile_money",
       provider: paymentProvider,
       paymentProviderSource: paymentProvider ? "reservation.preuveVia" : null,
@@ -249,13 +262,13 @@ export async function validatePendingOnlinePaymentAndSyncReservation(
       createdBy: uid,
     });
   } catch (err) {
-    console.warn("[ONLINE_PAYMENT_VALIDATE_CASH_TX_SKIPPED_NON_BLOCKING]", {
+    console.warn("[ONLINE_PAYMENT_VALIDATE_CASH_TX_FAILED]", {
       companyId,
       reservationId: payment.reservationId,
       uid,
       error: err,
     });
-    return;
+    throw err;
   }
 
 }
@@ -357,7 +370,16 @@ export async function rejectPendingOnlinePaymentAndSyncReservation(
   });
 
   try {
-    await updateDoc(reservationRef, rejectionPayload);
+    const refusal = writeBatch(db);
+    refusal.update(reservationRef, rejectionPayload);
+    if (reservationData.holdId) {
+      const hold = doc(db,"companies",companyId,"publicHolds",String(reservationData.holdId));
+      if ((await getDoc(hold)).exists()) {
+        changeHoldTotal(refusal, companyId, String(reservationData.tripInstanceId), hold.id, -Number(reservationData.seatsHeld));
+        refusal.delete(hold);
+      }
+    }
+    await refusal.commit();
   } catch (err) {
     console.error("[ONLINE_PAYMENT_REJECT_RESERVATION_FAILED]", {
       path: reservationRef.path,

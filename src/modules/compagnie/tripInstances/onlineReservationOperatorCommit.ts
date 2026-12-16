@@ -1,3 +1,5 @@
+import { changeHoldTotal } from "./onlineReservationHolds";
+import { assertAndIncrementOperationInTransaction, loadOperationPlanSettings } from "@/core/subscription/operationQuota";
 import {
   arrayUnion,
   doc,
@@ -47,6 +49,7 @@ export async function commitOperatorValidatedOnlineReservation({
 }: OperatorCommitParams): Promise<void> {
   let publicToken = "";
 
+  const plans = await loadOperationPlanSettings();
   await runTransaction(db, async (tx) => {
     const paymentRef = doc(db, "companies", companyId, "payments", paymentId);
     const [reservationSnap, paymentSnap] = await Promise.all([
@@ -86,13 +89,18 @@ export async function commitOperatorValidatedOnlineReservation({
       throw new Error("La réservation n'est pas une réservation online.");
     }
 
-    if (String(payment.status ?? "") !== "validated") {
-      throw new Error("Le paiement doit être validé avant la confirmation de la réservation.");
+    if ((payment.status !== "pending" && payment.status !== "validated") || payment.channel !== "online" || payment.currency !== "XOF" ||
+        paymentId !== reservationRef.id || payment.reservationId !== reservationRef.id ||
+        payment.companyId !== companyId || payment.agencyId !== agencyId || payment.amount !== reservation.montant) {
+      throw new Error("Paiement incompatible avec la réservation.");
     }
 
     const alreadyConfirmedWithSeatsCommitted =
       status === "confirme" && statut === "confirme" && reservation.seatsCommittedAt != null;
 
+    if (payment.status !== (alreadyConfirmedWithSeatsCommitted ? "validated" : "pending")) {
+      throw new Error("Paiement et réservation à rapprocher avant confirmation.");
+    }
     if (!alreadyConfirmedWithSeatsCommitted && !PENDING_ONLINE_STATUSES.has(status) && !PENDING_ONLINE_STATUSES.has(statut)) {
       throw new Error(`Réservation non confirmable : status=${status}, statut=${statut}.`);
     }
@@ -104,6 +112,9 @@ export async function commitOperatorValidatedOnlineReservation({
 
     const onlineLogSnap = await tx.get(activityLogRef(companyId, activityLogDocIdOnline(reservationRef.id)));
 
+    if (!alreadyConfirmedWithSeatsCommitted && (!seatHoldOnly || seatsAlreadyCommitted || !reservation.holdId)) {
+      throw new Error("Rapprochement de la réservation historique requis.");
+    }
     if (seatHoldOnly && !seatsAlreadyCommitted) {
       const tripInstanceId = String(reservation.tripInstanceId ?? "").trim();
       const heldSeats = Number(reservation.seatsHeld ?? 0) || 0;
@@ -119,6 +130,11 @@ export async function commitOperatorValidatedOnlineReservation({
       const tiRef = tripInstanceRef(companyId, tripInstanceId);
       const tiSnap = await tx.get(tiRef);
 
+      await assertAndIncrementOperationInTransaction(tx, doc(db, "companies", companyId),
+        { kind: "online", agencyId, id: reservationRef.id }, plans);
+      tx.update(paymentRef, { status: "validated", validatedBy: uid, validatedAt: serverTimestamp(), updatedAt: serverTimestamp() });
+      changeHoldTotal(tx, companyId, tripInstanceId, String(reservation.holdId), -seats);
+      tx.delete(doc(db, "companies", companyId, "publicHolds", String(reservation.holdId)));
       console.log("[DEBUG_TRIP_INSTANCE_BOOKING_ATTEMPT]", {
         path: tiRef.path,
         seats,

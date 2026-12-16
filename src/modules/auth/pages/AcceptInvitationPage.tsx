@@ -7,28 +7,33 @@
  *   3. CEO opens `/accept-invitation/:token`.
  *   4. This page reads `invitations/:token` directly.
  *   5. CEO sets a password.
- *   6. Firebase Auth user is created client-side (createUserWithEmailAndPassword).
- *   7. Firestore `users` doc is created, invitation marked "accepted".
- *   8. CEO is redirected to login.
+ *   6. Create or resume the account and verify email ownership.
+ *   7. Commit the profile and invitation acceptance together.
+ *   8. CEO enters the company workspace after the atomic commit.
  *
  * No Cloud Function required. Works on Firebase Spark plan.
  */
 
-import { useEffect, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import {
   doc,
-  getDoc,
-  setDoc,
+  getDocFromServer,
+  writeBatch,
   serverTimestamp,
   updateDoc,
 } from "firebase/firestore";
 import {
   createUserWithEmailAndPassword,
+  signInWithEmailAndPassword,
+  sendEmailVerification,
   signOut,
-  updateProfile,
+  type User,
 } from "firebase/auth";
-import { auth, db } from "@/firebaseConfig";
+import { Eye, EyeOff, MailCheck } from "lucide-react";
+import { getDefaultRouteForRole } from "@/authorization/defaultRoute";
+import { matchesInvitation, verifiedRecipient } from "./invitationIdentity";
+import { auth, db, environmentInfo } from "@/firebaseConfig";
 import { useOnlineStatus } from "@/shared/hooks/useOnlineStatus";
 
 /* ------------------------------------------------------------------ */
@@ -39,6 +44,7 @@ interface InvitationData {
   id: string;
   email: string;
   role: string;
+  activateTrial?: boolean;
   fullName?: string;
   companyId?: string;
   agencyId?: string;
@@ -58,6 +64,33 @@ function normalizeInvitationRole(role: string, agencyId?: string): string {
 /*  Component                                                          */
 /* ------------------------------------------------------------------ */
 
+function PasswordField({ label, value, onChange, existing = false }: {
+  label: string; value: string; onChange: (value: string) => void; existing?: boolean;
+}) {
+  const [visible, setVisible] = useState(false);
+  const id = useId();
+  const Icon = visible ? EyeOff : Eye;
+  return (
+    <div>
+      <label htmlFor={id} className="block text-sm font-medium text-gray-700 mb-1">
+        {label} <span className="text-red-500">*</span>
+      </label>
+      <div className="relative">
+        <input id={id} type={visible ? "text" : "password"} value={value}
+          autoComplete={existing ? "current-password" : "new-password"}
+          onChange={e => onChange(e.target.value)} minLength={6} required
+          className="w-full border border-gray-300 rounded-lg pl-3 pr-12 py-3 text-sm text-gray-900 focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-500/20" />
+        <button type="button" aria-controls={id}
+          aria-label={(visible ? "Masquer" : "Afficher") + (label === "Mot de passe" ? " le mot de passe" : " la confirmation")}
+          onMouseDown={event => event.preventDefault()} onClick={() => setVisible(show => !show)}
+          className="absolute right-0 top-1/2 -translate-y-1/2 h-11 w-11 flex items-center justify-center text-slate-500 rounded-lg focus-visible:ring-2 focus-visible:ring-orange-400">
+          <Icon size={20} aria-hidden />
+        </button>
+      </div>
+    </div>
+  );
+}
+
 const AcceptInvitationPage = () => {
   const isOnline = useOnlineStatus();
   const { invitationId: token } = useParams<{ invitationId: string }>();
@@ -69,6 +102,20 @@ const AcceptInvitationPage = () => {
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState(false);
   const [reloadKey, setReloadKey] = useState(0);
+
+  const localAuth = environmentInfo.transport === "emulators";
+  const [existing, setExisting] = useState(false);
+  const [waitingUid, setWaitingUid] = useState<string | null>(null);
+  const [message, setMessage] = useState("");
+  const [cooldown, setCooldown] = useState(0);
+  const [paused, setPaused] = useState(false);
+  const busy = useRef(false);
+  const finished = useRef(false);
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
 
   // Form fields
   const [password, setPassword] = useState("");
@@ -83,10 +130,15 @@ const AcceptInvitationPage = () => {
       return;
     }
 
+    let cancelled = false;
+    setLoading(true);
+    setError(null);
     (async () => {
       try {
+        await auth.authStateReady();
         const directRef = doc(db, "invitations", token);
-        const docSnap = await getDoc(directRef);
+        const docSnap = await getDocFromServer(directRef);
+        if (cancelled) return;
 
         if (!docSnap.exists()) {
           setError("Invitation introuvable. Le lien est peut-être expiré ou invalide.");
@@ -95,14 +147,10 @@ const AcceptInvitationPage = () => {
 
         const data = docSnap.data();
 
-        if (data.status !== "pending") {
-          setError("Cette invitation a déjà été utilisée.");
-          return;
-        }
-
         const inv: InvitationData = {
           id: docSnap.id,
           email: data.email || "",
+          activateTrial: data.activateTrial === true,
           role: data.role || "",
           fullName: data.fullName,
           companyId: data.companyId,
@@ -111,28 +159,64 @@ const AcceptInvitationPage = () => {
           token: data.token,
         };
 
+        if (!matchesInvitation(inv, data, Date.now())) {
+          setError("Invitation expirée, révoquée ou déjà utilisée.");
+          return;
+        }
         setInvitation(inv);
+        const session = auth.currentUser;
+        if (session && session.email === inv.email) {
+          setWaitingUid(session.uid);
+        }
         if (inv.fullName) setDisplayName(inv.fullName);
       } catch (err) {
-        console.error("Error loading invitation:", err);
+        if (cancelled) return;
         setError("Erreur lors du chargement de l'invitation.");
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     })();
+    return () => { cancelled = true; };
   }, [token, reloadKey]);
 
-  /* ── Handle account creation ── */
+  async function ensureLive(inv: InvitationData) {
+    const snap = await getDocFromServer(doc(db, "invitations", inv.id));
+    if (!snap.exists() || !matchesInvitation(inv, snap.data(), Date.now())) {
+      throw new Error("invitation-invalid");
+    }
+  }
+
+  function showFailure(cause: unknown) {
+    const code = (cause as {code?: string})?.code;
+    if (code === "auth/too-many-requests") {
+      setError("Trop de tentatives. Patientez avant de réessayer.");
+    } else if (code === "auth/weak-password") {
+      setError("Choisissez un mot de passe plus robuste.");
+    } else if (code === "auth/invalid-credential" || code === "auth/wrong-password" || code === "auth/user-not-found") {
+      setError("Connexion impossible. Vérifiez le mot de passe du compte invité.");
+    } else if (code === "permission-denied" || (cause instanceof Error && cause.message === "invitation-invalid")) {
+      setError("Activation refusée. Vérifiez que cette invitation est encore valide et destinée à votre compte.");
+    } else if (code === "auth/user-disabled" || code === "auth/user-token-expired" || code === "auth/invalid-user-token") {
+      setWaitingUid(null);
+      setExisting(true);
+      setError("Session expirée. Reconnectez-vous avec votre mot de passe.");
+    } else {
+      setError("Impossible de poursuivre pour le moment. Vérifiez votre connexion et réessayez.");
+    }
+  }
+
+  async function sendVerification(user: User, inv: InvitationData) {
+    await ensureLive(inv);
+    if (auth.currentUser?.uid !== user.uid || user.email !== inv.email) throw new Error("invitation-invalid");
+    await sendEmailVerification(user);
+    setCooldown(60);
+    setMessage(localAuth ? "Lien généré dans l’émulateur." : "Envoi du message demandé à Firebase.");
+  }
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!invitation) return;
-
-    // Validation
-    if (password.length < 6) {
-      setError("Le mot de passe doit contenir au moins 6 caractères.");
-      return;
-    }
-    if (password !== confirmPassword) {
+    if (!invitation || busy.current) return;
+    if (!existing && password !== confirmPassword) {
       setError("Les mots de passe ne correspondent pas.");
       return;
     }
@@ -140,24 +224,74 @@ const AcceptInvitationPage = () => {
       setError("Le nom complet est requis.");
       return;
     }
-
-    setError(null);
+    busy.current = true;
     setSubmitting(true);
-
+    setError(null);
+    setMessage("");
     try {
-      // 1. Create Firebase Auth user
-      const userCredential = await createUserWithEmailAndPassword(
-        auth,
-        invitation.email,
-        password,
-      );
-      const firebaseUser = userCredential.user;
+      await ensureLive(invitation);
+      let created = false;
+      let user: User;
+      if (existing) {
+        user = (await signInWithEmailAndPassword(auth, invitation.email, password)).user;
+      } else {
+        try {
+          user = (await createUserWithEmailAndPassword(auth, invitation.email, password)).user;
+          created = true;
+        } catch (cause) {
+          if ((cause as {code?: string}).code !== "auth/email-already-in-use") throw cause;
+          setExisting(true);
+          user = (await signInWithEmailAndPassword(auth, invitation.email, password)).user;
+        }
+      }
+      setPassword("");
+      setConfirmPassword("");
+      if (user.email !== invitation.email || user.uid !== auth.currentUser?.uid) throw new Error("invitation-invalid");
+      setWaitingUid(user.uid);
+      if (created && !user.emailVerified) await sendVerification(user, invitation);
+    } catch (cause) {
+      showFailure(cause);
+    } finally {
+      busy.current = false;
+      setSubmitting(false);
+    }
+  };
 
-      // 2. Set display name
-      await updateProfile(firebaseUser, {
-        displayName: displayName.trim(),
-      });
-
+  async function checkVerification(action: "auto" | "check" | "resend") {
+    if (!invitation || !waitingUid || busy.current || finished.current) return;
+    const firebaseUser = auth.currentUser;
+    if (!firebaseUser || firebaseUser.uid !== waitingUid || firebaseUser.email !== invitation.email) {
+      setWaitingUid(null);
+      setExisting(true);
+      setError("La session a changé. Reconnectez-vous avec le compte invité.");
+      return;
+    }
+    busy.current = true;
+    if (action !== "auto") {
+      setSubmitting(true);
+      setError(null);
+      setMessage("");
+      setPaused(false);
+    }
+    try {
+      await firebaseUser.reload();
+      if (!mounted.current || auth.currentUser?.uid !== waitingUid) return;
+      if (!firebaseUser.emailVerified) {
+        if (action === "resend" && cooldown === 0) await sendVerification(firebaseUser, invitation);
+        if (action === "check") setMessage("Adresse encore en attente de vérification.");
+        return;
+      }
+      setSubmitting(true);
+      const { claims } = await firebaseUser.getIdTokenResult(true);
+      if (!verifiedRecipient(invitation, waitingUid, auth.currentUser, claims)) throw new Error("invitation-invalid");
+      await ensureLive(invitation);
+      const profileRef = doc(db, "users", firebaseUser.uid);
+      if ((await getDocFromServer(profileRef)).exists()) {
+        setPaused(true);
+        setError("Ce compte possède déjà un profil. Contactez votre administrateur.");
+        return;
+      }
+      if (!mounted.current || !verifiedRecipient(invitation, waitingUid, auth.currentUser, claims)) return;
       const canonicalRole = normalizeInvitationRole(
         invitation.role,
         invitation.agencyId
@@ -176,16 +310,21 @@ const AcceptInvitationPage = () => {
         lastLogin: serverTimestamp(),
         invitationId: invitation.id,
       };
-      console.log("[AcceptInvitationPage] Création du document users/", firebaseUser.uid, userPayload);
-      await setDoc(doc(db, "users", firebaseUser.uid), userPayload);
-      console.log("[AcceptInvitationPage] Document users créé avec succès pour", firebaseUser.uid);
-
-      // 4. Mark invitation as accepted
-      await updateDoc(doc(db, "invitations", invitation.id), {
+      const batch = writeBatch(db);
+      batch.set(profileRef, userPayload);
+      batch.update(doc(db, "invitations", invitation.id), {
         status: "accepted",
         acceptedAt: serverTimestamp(),
         uid: firebaseUser.uid,
       });
+      if (invitation.activateTrial && invitation.role === "company_ceo" && invitation.companyId) {
+        batch.update(doc(db, "companies", invitation.companyId), {
+          subscriptionStatus: "trial",
+          "subscription.status": "trial",
+          "subscription.currentPeriodStart": serverTimestamp(),
+        });
+      }
+      await batch.commit();
 
       // 5. Sync invitation pending in agency subcollection (ManagerTeamPage flow)
       if (invitation.companyId && invitation.agencyId) {
@@ -210,26 +349,48 @@ const AcceptInvitationPage = () => {
         }
       }
 
-      // 6. Sign out (user will log in fresh on the login page)
-      await signOut(auth);
-
-      setSuccess(true);
-    } catch (err: any) {
-      console.error("Account creation error:", err);
-
-      if (err?.code === "auth/email-already-in-use") {
-        setError(
-          "Un compte existe déjà avec cet email. Connectez-vous directement ou contactez l'administrateur.",
-        );
-      } else if (err?.code === "auth/weak-password") {
-        setError("Le mot de passe est trop faible. Utilisez au moins 6 caractères.");
-      } else {
-        setError(err?.message || "Erreur lors de la création du compte.");
+      finished.current = true;
+      if (invitation.role === "company_ceo" && invitation.companyId) {
+        const destination = getDefaultRouteForRole("admin_compagnie", {companyId: invitation.companyId});
+        if (destination.status === "ok" && auth.currentUser?.uid === firebaseUser.uid) {
+          // Rehydrate AuthContext from the committed profile, not the pre-activation listener.
+          window.location.replace(destination.route);
+          return;
+        }
       }
+      await signOut(auth);
+      setSuccess(true);
+    } catch (cause) {
+      setPaused(true);
+      showFailure(cause);
     } finally {
+      busy.current = false;
       setSubmitting(false);
     }
-  };
+  }
+
+  useEffect(() => {
+    if (!cooldown) return;
+    const timer = window.setTimeout(() => setCooldown(n => Math.max(0, n - 1)), 1000);
+    return () => window.clearTimeout(timer);
+  }, [cooldown]);
+
+  useEffect(() => {
+    if (!waitingUid || !invitation || paused || submitting || success) return;
+    const check = () => {
+      if (document.visibilityState === "visible" && navigator.onLine) void checkVerification("auto");
+    };
+    const first = window.setTimeout(check, 100);
+    const timer = window.setInterval(check, 10000);
+    window.addEventListener("focus", check);
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      window.clearTimeout(first);
+      window.clearInterval(timer);
+      window.removeEventListener("focus", check);
+      document.removeEventListener("visibilitychange", check);
+    };
+  }, [waitingUid, invitation, paused, submitting, success]);
 
   /* ── Render: Loading ── */
   if (loading) {
@@ -306,6 +467,31 @@ const AcceptInvitationPage = () => {
 
   if (!invitation) return null;
 
+  if (waitingUid) return (
+    <main className="flex min-h-screen items-center justify-center bg-gray-50 px-4 py-8">
+      <section className="w-full max-w-md space-y-4 rounded-xl border bg-white p-6 text-sm text-slate-700 shadow-sm">
+        <MailCheck className="mx-auto text-orange-600" size={36} aria-hidden />
+        <h1 className="text-center text-xl font-bold text-slate-900">Vérifiez votre adresse email</h1>
+        <p className="break-all text-center font-medium">{invitation.email}</p>
+        <p>{localAuth
+          ? "En local, aucun email réel n’est envoyé. Ouvrez le lien de vérification de Firebase Authentication Emulator dans un autre onglet."
+          : "Ouvrez le lien de vérification reçu par email dans un autre onglet. Pensez à vérifier les courriers indésirables."}</p>
+        <p>Gardez cette page ouverte. À votre retour, l’activation se terminera automatiquement si votre session est toujours valide.</p>
+        {invitation.activateTrial && <p>L’essai commencera après l’activation de votre profil dirigeant.</p>}
+        {message && <p role="status">{message}</p>}
+        {error && <p role="alert" className="text-red-700">{error}</p>}
+        <button type="button" disabled={submitting} onClick={() => void checkVerification("check")}
+          className="w-full rounded-lg bg-orange-600 py-3 font-medium text-white disabled:opacity-60">
+          {submitting ? "Vérification…" : "J’ai vérifié mon adresse"}
+        </button>
+        <button type="button" disabled={submitting || cooldown > 0} onClick={() => void checkVerification("resend")}
+          className="w-full rounded-lg border px-3 py-3 font-medium disabled:opacity-60">
+          {localAuth ? "Générer un nouveau lien" : "Renvoyer l’email"}{cooldown > 0 && " (" + cooldown + " s)"}
+        </button>
+      </section>
+    </main>
+  );
+
   /* ── Render: Form ── */
   return (
     <div className="min-h-screen flex items-center justify-center bg-gray-50 px-4">
@@ -328,7 +514,7 @@ const AcceptInvitationPage = () => {
           </div>
           <h1 className="text-xl font-bold text-gray-900">Activer votre compte</h1>
           <p className="text-sm text-gray-500 mt-1">
-            Définissez votre mot de passe pour accéder à la plateforme.
+            {existing ? "Saisissez le mot de passe de votre compte pour reprendre l’activation." : "Choisissez un mot de passe de 6 caractères minimum."}
           </p>
         </div>
 
@@ -357,37 +543,12 @@ const AcceptInvitationPage = () => {
           />
         </div>
 
-        {/* Password */}
-        <div>
-          <label className="block text-sm font-medium text-gray-700 mb-1">
-            Mot de passe <span className="text-red-500">*</span>
-          </label>
-          <input
-            type="password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm text-gray-900 focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-500/20"
-            placeholder="Minimum 6 caractères"
-            minLength={6}
-            required
-          />
-        </div>
-
-        {/* Confirm password */}
-        <div>
-          <label className="block text-sm font-medium text-gray-700 mb-1">
-            Confirmer le mot de passe <span className="text-red-500">*</span>
-          </label>
-          <input
-            type="password"
-            value={confirmPassword}
-            onChange={(e) => setConfirmPassword(e.target.value)}
-            className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm text-gray-900 focus:border-orange-500 focus:outline-none focus:ring-2 focus:ring-orange-500/20"
-            placeholder="Retapez votre mot de passe"
-            minLength={6}
-            required
-          />
-        </div>
+        <PasswordField key={String(existing)} label="Mot de passe" existing={existing} value={password} onChange={setPassword} />
+        {!existing && <PasswordField label="Confirmer le mot de passe" value={confirmPassword} onChange={setConfirmPassword} />}
+        <button type="button" disabled={submitting} className="text-sm font-medium text-orange-700 hover:underline"
+          onClick={() => { setExisting(!existing); setPassword(""); setConfirmPassword(""); setError(null); }}>
+          {existing ? "Créer un nouveau compte" : "J’ai déjà un compte"}
+        </button>
 
         {/* Role info */}
         <div className="rounded-lg bg-orange-50 border border-orange-200 px-4 py-3">
@@ -401,15 +562,7 @@ const AcceptInvitationPage = () => {
         {error && (
           <div className="rounded-lg bg-red-50 border border-red-200 px-4 py-3">
             <p className="text-sm text-red-700">{error}</p>
-            {error.includes("compte existe déjà") && (
-              <button
-                type="button"
-                onClick={() => navigate("/login")}
-                className="mt-3 w-full bg-orange-600 text-white py-2 rounded-lg font-medium hover:bg-orange-700 transition"
-              >
-                Se connecter (votre profil chef d&apos;agence sera créé)
-              </button>
-            )}
+
           </div>
         )}
 
@@ -422,10 +575,10 @@ const AcceptInvitationPage = () => {
           {submitting ? (
             <span className="flex items-center justify-center gap-2">
               <span className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
-              Création du compte…
+              Connexion…
             </span>
           ) : (
-            "Créer mon compte"
+            existing ? "Reprendre l’activation" : "Créer mon compte"
           )}
         </button>
       </form>

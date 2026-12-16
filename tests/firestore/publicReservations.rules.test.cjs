@@ -68,6 +68,13 @@ function publicSnapshot(overrides = {}) {
   };
 }
 
+async function seedPaidSource() {
+  await testEnv.withSecurityRulesDisabled(context => updateDoc(doc(context.firestore(),
+    `companies/${COMPANY_ID}/agences/${AGENCY_ID}/reservations/${RESERVATION_ID}`), {
+    status: "confirme", statut: "confirme", paymentStatus: "paid", montant: 7500, seatsGo: 1,
+  }));
+}
+
 async function seedBase() {
   await testEnv.clearFirestore();
   await testEnv.withSecurityRulesDisabled(async (context) => {
@@ -229,6 +236,17 @@ async function main() {
     })
   );
 
+  await assertFails(
+    updateDoc(doc(authDb(OPERATOR_UID), `publicReservations/${PUBLIC_TOKEN}`), {
+      status: "confirme",
+      statut: "confirme",
+      paymentStatus: "paid",
+      payment: { status: "validated" },
+      ticketValidatedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+  await seedPaidSource();
   await assertSucceeds(
     updateDoc(doc(authDb(OPERATOR_UID), `publicReservations/${PUBLIC_TOKEN}`), {
       status: "confirme",
@@ -242,6 +260,17 @@ async function main() {
 
   await seedBase();
   await seedPublicReservation("preuve_recue");
+  await assertFails(
+    updateDoc(doc(authDb(PLATFORM_UID), `publicReservations/${PUBLIC_TOKEN}`), {
+      status: "confirme",
+      statut: "confirme",
+      paymentStatus: "paid",
+      payment: { status: "validated" },
+      ticketValidatedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    })
+  );
+  await seedPaidSource();
   await assertSucceeds(
     updateDoc(doc(authDb(PLATFORM_UID), `publicReservations/${PUBLIC_TOKEN}`), {
       status: "confirme",

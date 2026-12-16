@@ -266,7 +266,12 @@ const AppRoutes = () => {
   const { pathname } = useLocation();
   const isHome = pathname === "/";
 
-  if (loading && !isHome) return null;
+  // Account creation and verification deliberately change Auth mid-submit.
+  // Keep this public form mounted so it can report verification and completion.
+  const acceptingInvitation = /^\/accept-invitation\/[^/]+\/?$/.test(pathname);
+  // Keep the login form mounted during onIdTokenChanged so errors and the current step survive.
+  const signingIn = /^\/(?:[^/]+\/)?login\/?$/.test(pathname);
+  if (loading && !isHome && !acceptingInvitation && !signingIn) return null;
 
   return (
     <Suspense fallback={null}>

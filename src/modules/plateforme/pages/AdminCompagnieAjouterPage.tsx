@@ -1,6 +1,8 @@
+import { publicCompanyFields, updatePublishedCompany } from "@/shared/publicCompany";
 import React, { useEffect, useMemo, useState } from "react";
 import {
   addDoc,
+  writeBatch,
   collection,
   deleteDoc,
   doc,
@@ -14,9 +16,12 @@ import {
   updateDoc,
   where,
 } from "firebase/firestore";
-import { db } from "@/firebaseConfig";
+import { PackSummary } from "./PackStudio";
+import { catalogEnabled, initialContract } from "./packDraft";
+import { usePackCatalog } from "./usePackCatalog";
+import { db, environmentInfo } from "@/firebaseConfig";
 import { createInvitationDoc } from "@/shared/invitations/createInvitationDoc";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { Button } from "@/shared/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/shared/ui/card";
 import { formatCurrency, getCurrencySymbol } from "@/shared/utils/formatCurrency";
@@ -124,6 +129,9 @@ const AdminCompagnieAjouterPage: React.FC = () => {
   const { id } = useParams();
   const isEdit = !!id;
   const navigate = useNavigate();
+  const catalogMode = !isEdit && catalogEnabled(environmentInfo);
+  const catalog = usePackCatalog(catalogMode);
+  const previewMode = new URLSearchParams(useLocation().search).has("packPreview");
 
   /* ── Section 1 – Company Information ── */
   const [nom, setNom] = useState("");
@@ -146,6 +154,7 @@ const AdminCompagnieAjouterPage: React.FC = () => {
   const [plans, setPlans] = useState<PlanOption[]>([]);
   const [selectedPlanId, setSelectedPlanId] = useState("");
   const [selectedPlan, setSelectedPlan] = useState<PlanDoc | null>(null);
+  const offer = catalogMode ? catalog.offers.find(v=>v.id===selectedPlanId) : undefined;
   const [trialEnabled, setTrialEnabled] = useState(false);
   const [status, setStatus] = useState<"actif" | "inactif">("actif");
 
@@ -161,6 +170,7 @@ const AdminCompagnieAjouterPage: React.FC = () => {
   ================================================================ */
   useEffect(() => {
     (async () => {
+      if (previewMode || catalogMode) return;
       const snap = await getDocs(
         query(collection(db, "plans"), orderBy("priceMonthly", "asc")),
       );
@@ -177,7 +187,7 @@ const AdminCompagnieAjouterPage: React.FC = () => {
         }),
       );
     })();
-  }, []);
+  }, [previewMode, catalogMode]);
 
   /* ================================================================
      LOAD COMPANY (edit mode)
@@ -217,6 +227,7 @@ const AdminCompagnieAjouterPage: React.FC = () => {
      LOAD SELECTED PLAN details
   ================================================================ */
   useEffect(() => {
+    if (catalogMode) return;
     if (!selectedPlanId) {
       setSelectedPlan(null);
       return;
@@ -234,7 +245,7 @@ const AdminCompagnieAjouterPage: React.FC = () => {
         setSelectedPlan(null);
       }
     })();
-  }, [selectedPlanId, isEdit]);
+  }, [selectedPlanId, isEdit, catalogMode]);
 
   /* ================================================================
      AUTO SLUG from company name
@@ -413,7 +424,8 @@ const AdminCompagnieAjouterPage: React.FC = () => {
   ================================================================ */
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!canSubmit || !selectedPlan) return;
+    const plan = catalogMode ? offer?.pack : selectedPlan;
+    if (previewMode || !canSubmit || !plan || (catalogMode && !offer)) return;
 
     setSaving(true);
     setMessage(null);
@@ -422,7 +434,9 @@ const AdminCompagnieAjouterPage: React.FC = () => {
 
     try {
       /* ── Build subscription ── */
-      const subscription = buildSubscription(selectedPlan, selectedPlanId, trialEnabled);
+      const subscription = offer
+        ? initialContract(offer, trialEnabled)
+        : buildSubscription(selectedPlan!, selectedPlanId, trialEnabled);
 
       const resolvedStatus = trialEnabled ? "actif" : status;
 
@@ -441,30 +455,24 @@ const AdminCompagnieAjouterPage: React.FC = () => {
         status: resolvedStatus,
 
         // Backward-compatible flat fields
-        planId: selectedPlanId,
-        plan: selectedPlan.name,
+        planId: subscription.planId,
+        plan: subscription.planName,
         digitalFeePercent: subscription.snapshot.digitalFeePercent,
         feeGuichet: subscription.snapshot.feeGuichet,
         minimumMonthly: subscription.snapshot.minimumMonthly,
         maxAgences: subscription.snapshot.maxAgences,
         supportLevel: subscription.snapshot.supportLevel,
         planType: subscription.planType,
-        // Online booking is ALWAYS enabled
-        publicPageEnabled: true,
-        onlineBookingEnabled: true,
-        guichetEnabled: true,
-
-        // New subscription lifecycle object
+        publicPageEnabled: subscription.snapshot.features.publicPage,
+        onlineBookingEnabled: subscription.snapshot.features.onlineBooking,
+        guichetEnabled: subscription.snapshot.features.guichet,
         subscription,
-
-        // Payment lifecycle fields (structured, not yet automated)
-        subscriptionStatus: trialEnabled ? ("trial" as SubscriptionStatus) : ("active" as SubscriptionStatus),
-        nextBillingDate: subscription.currentPeriodEnd,
-
+        subscriptionStatus: subscription.status,
+        ...("currentPeriodEnd" in subscription ? { nextBillingDate: subscription.currentPeriodEnd } : {}),
         updatedAt: serverTimestamp(),
       };
 
-      if (trialEnabled) {
+      if (trialEnabled && "trialEndsAt" in subscription) {
         companyPayload.trialEndsAt = subscription.trialEndsAt ?? null;
       }
 
@@ -480,10 +488,10 @@ const AdminCompagnieAjouterPage: React.FC = () => {
 
       /* ── Persist company ── */
       if (isEdit) {
-        await updateDoc(doc(db, "companies", id!), companyPayload);
+        await updatePublishedCompany(doc(db, "companies", id!), companyPayload);
         createdCompanyId = id!;
       } else {
-        const docRef = await addDoc(collection(db, "companies"), companyPayload);
+        const docRef = await addDoc(collection(db, "companies"), { ...companyPayload, status: "pending_setup" });
         createdCompanyId = docRef.id;
       }
 
@@ -498,6 +506,7 @@ const AdminCompagnieAjouterPage: React.FC = () => {
             fullName: ceoFullName,
             phone: ceoPhone || undefined,
             createdBy: "admin_platform",
+            ...(offer && trialEnabled ? { activateTrial: true } : {}),
           });
           activationUrl = result.activationUrl;
         } catch (inviteErr: unknown) {
@@ -524,6 +533,13 @@ const AdminCompagnieAjouterPage: React.FC = () => {
         }
       }
 
+      if (!isEdit && createdCompanyId) {
+        const publication = writeBatch(db);
+        publication.update(doc(db, "companies", createdCompanyId), { status: companyPayload.status });
+        publication.set(doc(db, "publicCompanies", createdCompanyId), publicCompanyFields(companyPayload));
+        await publication.commit();
+      }
+
       setMessage({
         type: "success",
         text: isEdit
@@ -547,6 +563,7 @@ const AdminCompagnieAjouterPage: React.FC = () => {
   /* ================================================================
      RENDER
   ================================================================ */
+  if (previewMode) return <div className="p-6">Aperçu local indisponible. <Link to="/admin/plans">Retour aux packs</Link></div>;
   if (loading) {
     return (
       <div className="flex items-center justify-center py-16">
@@ -564,7 +581,7 @@ const AdminCompagnieAjouterPage: React.FC = () => {
           {isEdit ? "Modifier la compagnie" : "Configuration initiale d'une compagnie"}
         </h1>
         <p className="text-sm text-gray-500 mt-1">
-          {isEdit
+          {catalogMode ? "Renseignez la compagnie, le dirigeant et le pack." : isEdit
             ? "Modifiez les informations de la compagnie ci-dessous."
             : "Remplissez les 4 sections ci-dessous pour créer et configurer une nouvelle compagnie."}
         </p>
@@ -589,6 +606,7 @@ const AdminCompagnieAjouterPage: React.FC = () => {
       )}
 
       <form onSubmit={handleSubmit} className="space-y-6">
+        <fieldset disabled={previewMode} className="min-w-0 space-y-6">
         {/* ============================================================
             SECTION 1 – Company Information
         ============================================================ */}
@@ -802,7 +820,7 @@ const AdminCompagnieAjouterPage: React.FC = () => {
 
               <p className="text-xs text-gray-500 flex items-center gap-1 mt-2">
                 <AlertCircle className="h-3 w-3 text-gray-400" />
-                Un email d'activation sera envoyé à cette adresse.
+                {catalogMode ? "Un lien d’activation sera généré pour le dirigeant." : "Un email d'activation sera envoyé à cette adresse."}
               </p>
             </CardContent>
           </Card>
@@ -811,6 +829,30 @@ const AdminCompagnieAjouterPage: React.FC = () => {
         {/* ============================================================
             SECTION 3 – Plan & Trial
         ============================================================ */}
+        {catalogMode ? <Card>
+          <CardHeader><CardTitle>3. Pack commercial</CardTitle></CardHeader>
+          <CardContent className="grid gap-4 md:grid-cols-2">
+            <div className="space-y-4">
+              <label className="block text-sm font-medium">Pack publié
+                <select required className={selectClass} value={offer?.id ?? ""} onChange={e=>{
+                  const chosen=catalog.offers.find(v=>v.id===e.target.value);
+                  setSelectedPlanId(e.target.value);
+                  setTrialEnabled(chosen?.pack.isTrial ?? false);
+                }}>
+                  <option value="">Sélectionner un pack</option>
+                  {catalog.offers.map(v=><option key={v.id} value={v.id}>{v.pack.name} · v{v.version}</option>)}
+                </select>
+              </label>
+              {catalog.error|| (catalog.loading?"Chargement…":!catalog.offers.length?"Aucun pack publié.":null)}
+              {offer?.pack.isTrial && <label className="flex items-center gap-2 text-sm">
+                <input type="checkbox" checked={trialEnabled} onChange={e=>setTrialEnabled(e.target.checked)}/>
+                Essai gratuit de {offer.pack.trialDurationDays} jours à l’activation du dirigeant
+              </label>}
+              {selectedPlanId&&!offer&&<p role="alert">Cette version est indisponible. Sélectionnez un pack publié.</p>}
+            </div>
+            {offer&&<PackSummary pack={{...offer.pack,isTrial:trialEnabled}}/>}
+          </CardContent>
+        </Card> : <>
         <Card>
           <CardHeader>
             <CardTitle className="flex items-center gap-2">
@@ -1052,11 +1094,12 @@ const AdminCompagnieAjouterPage: React.FC = () => {
           </Card>
         )}
 
+        </>}
         {/* ============================================================
             ACTIONS
         ============================================================ */}
         <div className="flex items-center gap-3 pt-2">
-          <Button type="submit" variant="primary" disabled={!canSubmit}>
+          <Button type="submit" variant="primary" disabled={!canSubmit || (catalogMode && !offer)}>
             {saving && <Loader2 className="h-4 w-4 animate-spin" />}
             {saving
               ? "Enregistrement…"
@@ -1070,6 +1113,7 @@ const AdminCompagnieAjouterPage: React.FC = () => {
             </Button>
           </Link>
         </div>
+        </fieldset>
       </form>
     </div>
   );

@@ -9,6 +9,7 @@ export type PublicSearchCriteria = {
   departure: string;
   arrival: string;
   date?: string;
+  country?: string;
 };
 
 export function buildMarketplaceResultsRoute(criteria: PublicSearchCriteria): string {
@@ -16,6 +17,7 @@ export function buildMarketplaceResultsRoute(criteria: PublicSearchCriteria): st
     from: criteria.departure.trim(),
     to: criteria.arrival.trim(),
   });
+  if (criteria.country) params.set("country", criteria.country);
   if (criteria.date?.trim()) params.set("date", criteria.date.trim());
   return `${PUBLIC_ROUTES.results}?${params.toString()}`;
 }
@@ -25,6 +27,7 @@ export function buildCompanyResultsRoute(slug: string, criteria: PublicSearchCri
     from: criteria.departure.trim(),
     to: criteria.arrival.trim(),
   });
+  if (criteria.country) params.set("country", criteria.country);
   if (criteria.date?.trim()) params.set("date", criteria.date.trim());
   return `/compagnie/${encodeURIComponent(slug)}/resultats?${params.toString()}`;
 }

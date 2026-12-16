@@ -44,27 +44,144 @@ service cloud.firestore {
         && validSystemPlanValues(request.resource.data.standard)
         && validSystemPlanValues(request.resource.data.premium);
     }
-    function validOperationQuotaIncrementOnly() {
+    // The company counter, immutable receipt and business document must agree.
+    function receiptPath(cid, id) {
+      return /databases/$(database)/documents/companies/$(cid)/operationReceipts/$(id);
+    }
+    function freshReceipt(cid, id, aid, kind) {
+      let path = receiptPath(cid, id);
+      return !exists(path) && getAfter(path).data == {'id': id, 'agencyId': aid, 'kind': kind};
+    }
+    function onlineSale(cid, aid, sale) {
+      let company = get(/databases/$(database)/documents/companies/$(cid)).data;
+      let trip = get(/databases/$(database)/documents/companies/$(cid)/tripInstances/$(sale.tripInstanceId)).data;
+      let capacity = trip.get('capacity', trip.get('seatCapacity', trip.get('capacitySeats', 0)));
+      let price = trip.get('price', null);
+      return sale.paymentChannel == 'online' && sale.canal == 'en_ligne'
+        && sale.status == 'en_attente' && sale.statut == 'en_attente'
+        && sale.seatHoldOnly == true && sale.seatsHeld is int && sale.seatsHeld > 0
+        && sale.publicToken is string && sale.publicToken.size() > 0
+        && sale.publicUrl is string && sale.publicUrl.size() > 0
+        && sale.montant is number && sale.montant > 0
+        && trip.agencyId == aid && trip.status in ['scheduled', 'SCHEDULED', 'boarding', 'BOARDING']
+        && sale.seatsGo == sale.seatsHeld
+        && sale.seatsHeld <= trip.get('remainingSeats', capacity - trip.get('reservedSeats', 0))
+        && price is number && price > 0 && sale.montant == price * sale.seatsHeld
+        && sale.date == trip.date && sale.heure == trip.get('departureTime', trip.get('time', ''))
+        && sale.expiresAt > request.time.toMillis()
+        && sale.expiresAt <= request.time.toMillis() + 21600000
+        && !sale.keys().hasAny(['ticketRevenueCountedInDailyStats','validatedBy','validatedAt','ticketValidatedAt','paymentStatus','seatsCommittedAt','cashTransactionId'])
+        && sale.get('reservation', {}).get('status', 'en_attente') == 'en_attente'
+        && sale.payment.status == 'pending' && sale.payment.get('amount',sale.montant) == sale.montant
+        && sale.payment.get('totalAmount',sale.montant) == sale.montant
+        && sale.get('seatsReturn',0) == 0
+        && company.get('publicPageEnabled', false) == true
+        && company.get('onlineBookingEnabled', false) == true
+        && trip.get('active', true) == true && trip.get('isActive', true) == true
+        && trip.get('disabled', false) == false
+        && company.get('status', '') == 'actif';
+    }
+    function activeCounterSale(cid, p, sale) {
+      let shift = get(/databases/$(database)/documents/companies/$(cid)/agences/$(p.agencyId)/shifts/$(sale.sessionId)).data;
+      let lock = /databases/$(database)/documents/companies/$(cid)/agences/$(p.agencyId)/guichetSaleLocks/$(sale.idempotencyKey);
+      return shift.status == 'active'
+        && shift.get('userId', shift.get('guichetierId', shift.get('openedById', shift.get('openedBy', '')))) == request.auth.uid
+        && !exists(lock) && getAfter(lock).data.reservationId == p.id
+        && getAfter(lock).data.sessionId == sale.sessionId;
+    }
+    function operatorProfile(cid) {
+      let profile = get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+      return profile.role == 'operator_digital' && profile.companyId == cid;
+    }
+    function confirmedOnline(cid, p) {
+      let path = /databases/$(database)/documents/companies/$(cid)/agences/$(p.agencyId)/reservations/$(p.id);
+      return get(path).data.status in ['preuve_recue','verification']
+        && getAfter(path).data.status == 'confirme' && getAfter(path).data.seatsCommittedAt == request.time;
+    }
+    function settledSale(cid, aid, id) {
+      let before = resource.data;
+      let pay = getAfter(/databases/$(database)/documents/companies/$(cid)/payments/$(id)).data;
+      let trip = /databases/$(database)/documents/companies/$(cid)/tripInstances/$(before.tripInstanceId);
+      return before.paymentChannel == 'online'
+        && before.seatHoldOnly == true && before.seatsHeld == before.seatsGo && before.seatsGo > 0
+        && pay.status == 'validated' && pay.channel == 'online' && pay.reservationId == id
+        && pay.companyId == cid && pay.agencyId == aid && pay.currency == 'XOF'
+        && pay.validatedBy == request.auth.uid && pay.validatedAt == request.time
+        && pay.amount == before.montant && pay.amount > 0
+        && getAfter(trip).data.reservedSeats == get(trip).data.get('reservedSeats',0) + before.seatsGo
+        && getAfter(trip).data.remainingSeats >= 0
+        && getAfter(trip).data.remainingSeats == get(trip).data.remainingSeats - before.seatsGo
+        && before.expiresAt > request.time.toMillis()
+        && exists(/databases/$(database)/documents/companies/$(cid)/publicHolds/$(before.holdId))
+        && !existsAfter(/databases/$(database)/documents/companies/$(cid)/publicHolds/$(before.holdId));
+    }
+    function freshReservation(cid, p) {
+      let path = /databases/$(database)/documents/companies/$(cid)/agences/$(p.agencyId)/reservations/$(p.id);
+      let sale = getAfter(path).data;
+      return !exists(path) && sale.companyId == cid && sale.agencyId == p.agencyId
+        && sale.get('compagnieId', cid) == cid
+        && (p.kind == 'guichet' && isAuth() && getUserAgencyId() == p.agencyId
+            && sale.paymentChannel == 'guichet' && sale.status == 'paye'
+            && sale.agentId == request.auth.uid && sale.createdBy == request.auth.uid
+            && sale.montant > 0 && sale.seatsGo > 0 && activeCounterSale(cid, p, sale));
+    }
+    function freshShipment(cid, p) {
+      let path = /databases/$(database)/documents/companies/$(cid)/logistics/data/shipments/$(p.id);
+      let shipment = getAfter(path).data;
+      return isCourierAgent() && getUserAgencyId() == p.agencyId && !exists(path)
+        && shipment.shipmentId == p.id && shipment.originAgencyId == p.agencyId
+        && shipment.destinationAgencyId is string && shipment.destinationAgencyId != '' && shipment.currentStatus == 'CREATED'
+        && shipment.paymentType in ['ORIGIN', 'DESTINATION']
+        && shipment.paymentStatus in ['UNPAID', 'PAID_ORIGIN', 'PAID_DESTINATION']
+        && shipment.transportFee is number && shipment.transportFee >= 0;
+    }
+    function withinCurrentLimit() {
+      let sub = resource.data.get('subscription', {});
+      return sub is map && 'versionId' in sub
+        ? (sub.status != 'pending_activation' && (sub.snapshot.includedOperations == null
+          || request.resource.data.currentMonthOperations <= sub.snapshot.includedOperations))
+        : legacyLimit();
+    }
+    function legacyLimit() {
+      let settings = /databases/$(database)/documents/adminSettings/plans;
+      let name = resource.data.get('plan', resource.data.get('planId', 'standard'));
+      let premium = name is string && name.lower().matches('^ *(premium|growth|enterprise) *$');
+      let fallback = premium ? 10000 : 3000;
+      let plans = exists(settings) ? get(settings).data : {};
+      return request.resource.data.currentMonthOperations <= plans.get(premium ? 'premium' : 'standard', {}).get('includedOperations', fallback);
+    }
+    function admissibleOperation(cid) {
+      let p = request.resource.data.operationProof;
+      return p.id is string && p.agencyId is string && p.id.matches('^[^/]+$') && p.agencyId.matches('^[^/]+$')
+        && freshReceipt(cid, p.id, p.agencyId, p.kind) && withinCurrentLimit()
+        && (p.kind == 'online' ? confirmedOnline(cid, p) : (p.kind == 'shipment' ? freshShipment(cid, p) : freshReservation(cid, p)));
+    }
+    function validOperationQuotaIncrementOnly(companyId) {
       let changed = request.resource.data.diff(resource.data).affectedKeys();
       let previousUsage = resource.data.get('currentMonthOperations', 0);
       let previousMonth = resource.data.get('currentMonth', resource.data.get('currentOperationsMonth', ''));
       let nextMonth = request.resource.data.currentMonth;
-      return changed.hasOnly(['currentMonthOperations', 'currentMonth', 'currentOperationsMonth', 'operationsUpdatedAt'])
+      return (request.auth == null || userCompanyId() == companyId)
+        && changed.hasOnly(['currentMonthOperations', 'currentMonth', 'currentOperationsMonth', 'operationsUpdatedAt', 'operationProof'])
         && previousUsage is number
         && request.resource.data.currentMonthOperations is number
         && request.resource.data.currentMonth is string
         && request.resource.data.currentOperationsMonth is string
         && request.resource.data.currentMonth == request.resource.data.currentOperationsMonth
+        && nextMonth.matches('^[0-9]{4}-[0-9]{2}$')
+        && int(nextMonth.replace('-', '')) == request.time.year() * 100 + request.time.month()
         && request.resource.data.operationsUpdatedAt == request.time
         && (
-          (
+          (isAuth() && !changed.hasAny(['operationProof']) && !('currentMonthOperations' in resource.data)
+            && request.resource.data.currentMonthOperations == 0)
+          || (admissibleOperation(companyId) && ((
             nextMonth == previousMonth
             && request.resource.data.currentMonthOperations == previousUsage + 1
           )
           || (
             nextMonth != previousMonth
             && request.resource.data.currentMonthOperations == 1
-          )
+          )))
         );
     }
     function isComptable() {
@@ -159,7 +276,7 @@ service cloud.firestore {
       let pending = resource.data.get('status', '') in ['preuve_recue', 'verification']
         || resource.data.get('statut', '') in ['preuve_recue', 'verification'];
       return isAuth()
-        && isOperatorDigitalForCompany(companyId)
+        && operatorProfile(companyId)
         && resource.data.get('companyId', '') == companyId
         && resource.data.get('agencyId', '') == agencyId
         && online
@@ -484,8 +601,8 @@ function operatorDigitalCanRejectOnlineReservation(companyId, agencyId) {
     function targetUserHasPrivilegedAdminRole() {
       let role = request.resource.data.get('role', '');
       let roles = request.resource.data.get('roles', []);
-      return role in ['admin_platforme', 'admin_compagnie']
-        || (roles is list && roles.hasAny(['admin_platforme', 'admin_compagnie']));
+      return role in ['admin_platforme', 'admin_compagnie', 'company_ceo', 'admin_company']
+        || (roles is list && roles.hasAny(['admin_platforme', 'admin_compagnie', 'company_ceo', 'admin_company']));
     }
     function adminCanWriteUserDocument() {
       return isAuth() && (
@@ -493,6 +610,11 @@ function operatorDigitalCanRejectOnlineReservation(companyId, agencyId) {
         || (
           getUserRole() == 'admin_compagnie'
           && userCompanyId() != ''
+          && (resource == null || (
+            resource.data.get('companyId', resource.data.get('compagnieId', '')) == userCompanyId()
+            && !(resource.data.get('role', '') in ['admin_platforme', 'admin_compagnie', 'company_ceo', 'admin_company'])
+            && !resource.data.get('roles', []).hasAny(['admin_platforme', 'admin_compagnie', 'company_ceo', 'admin_company'])
+          ))
           && targetUserCompanyId() == userCompanyId()
           && !targetUserHasPrivilegedAdminRole()
         )
@@ -548,14 +670,14 @@ function operatorDigitalCanRejectOnlineReservation(companyId, agencyId) {
       let statut = request.resource.data.get('statut', '');
       return request.resource.data.get('paymentChannel', '') == 'online'
         && canal is string
-        && canal.toLowerCase().replace(' ', '_') == 'en_ligne'
+        && canal.lower().replace(' ', '_') == 'en_ligne'
         && request.resource.data.get('companyId', '') == companyId
         && request.resource.data.get('compagnieId', companyId) == companyId
         && request.resource.data.get('agencyId', '') == agencyId
         && status is string
-        && status.toLowerCase().replace(' ', '_') == 'en_attente'
+        && status.lower().replace(' ', '_') == 'en_attente'
         && statut is string
-        && statut.toLowerCase().replace(' ', '_') == 'en_attente'
+        && statut.lower().replace(' ', '_') == 'en_attente'
         && request.resource.data.get('publicToken', '').size() > 0
         && request.resource.data.get('publicUrl', '').size() > 0
         && request.resource.data.get('seatHoldOnly', false) == true
@@ -572,8 +694,8 @@ function operatorDigitalCanRejectOnlineReservation(companyId, agencyId) {
         || (
           canal is string
           && (
-            canal.toLowerCase().replace(' ', '_') == 'en_ligne'
-            || canal.toLowerCase().replace(' ', '_') == 'online'
+            canal.lower().replace(' ', '_') == 'en_ligne'
+            || canal.lower().replace(' ', '_') == 'online'
           )
         )
       )
@@ -583,7 +705,7 @@ function operatorDigitalCanRejectOnlineReservation(companyId, agencyId) {
       && request.resource.data.get('agencyId', '') == agencyId
       && nextStatus is string
       && (nextStatus == 'preuve_recue' || nextStatus == 'verification')
-      && request.resource.data.get('updatedAt') is timestamp
+      && request.resource.data.get('updatedAt',null) == request.time
       && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
         'status',
         'statut',
@@ -1570,6 +1692,9 @@ function agencyAccountantCanPostCashBalance(companyId, accountId, isCreate) {
       let clearingAfter = getAfter(clearingPath).data;
       let mobileAfter = getAfter(mobilePath).data;
       return isOperatorDigitalForCompany(companyId)
+        && transactionId == 'tx_' + paymentId + '_' + string(amount)
+        && request.resource.data.uniqueReferenceKey == 'payment_received_' + paymentId + '_' + string(amount)
+        && request.resource.data.currency == payment.currency
         && paymentId is string
         && paymentId.size() > 0
         && request.resource.data.get('uniqueReferenceKey', '') is string
@@ -1640,9 +1765,12 @@ function agencyAccountantCanPostCashBalance(companyId, accountId, isCreate) {
     }
     function operatorDigitalOnlinePaymentAccountBaseOk(companyId, accountId) {
       let transactionId = request.resource.data.get('lastOnlinePaymentTransactionId', '');
+      let entry = /databases/$(database)/documents/companies/$(companyId)/financialTransactions/$(transactionId);
       let expectedType = accountId == 'company_clearing' ? 'virtual_clearing' : 'mobile_money';
       return isOperatorDigitalForCompany(companyId)
         && accountId in ['company_clearing', 'company_mobile_money']
+        && !exists(entry) && getAfter(entry).data.type == 'payment_received'
+        && request.resource.data.currency == getAfter(entry).data.currency
         && transactionId is string
         && transactionId.size() > 0
         && transactionId.matches('tx_.+')
@@ -1676,7 +1804,8 @@ function agencyAccountantCanPostCashBalance(companyId, accountId, isCreate) {
         && transactionId is string
         && transactionId.size() > 0
         && transactionId.matches('tx_.+')
-        && key.matches('payment_received_.+');
+        && key.matches('payment_received_.+')
+        && getAfter(/databases/$(database)/documents/companies/$(companyId)/financialTransactions/$(transactionId)).data.uniqueReferenceKey == key;
     }
     function courierCashLedgerAccountUpdateOk(companyId, accountId) {
       return isCourierAgent()
@@ -1975,9 +2104,13 @@ function agencyAccountantCanPostCashBalance(companyId, accountId, isCreate) {
           && request.resource.data.get('updatedAt', null) == request.time;
       }
       function publicReservationOperatorConfirmUpdateOk() {
+        let r = resource.data;
+        let sale = get(/databases/$(database)/documents/companies/$(r.companyId)/agences/$(r.agencyId)/reservations/$(r.reservationId)).data;
         let changed = request.resource.data.diff(resource.data).affectedKeys();
         return isAuth()
           && (isOperatorDigitalForCompany(resource.data.get('companyId', '')) || isPlatformAdmin())
+          && sale.status == 'confirme' && sale.paymentStatus == 'paid' && sale.publicToken == docId
+          && sale.montant == r.montant && sale.seatsGo == r.seatsGo
           && changed.hasOnly(['status', 'statut', 'paymentStatus', 'payment', 'ticketValidatedAt', 'updatedAt'])
           && request.resource.data.get('status', '') == 'confirme'
           && request.resource.data.get('statut', '') == 'confirme'
@@ -1993,6 +2126,36 @@ function agencyAccountantCanPostCashBalance(companyId, accountId, isCreate) {
     }
 
     /* Invitations (onboarding, accept link). Anonymous access is limited to direct get of a pending token-as-id invitation. */
+    function liveInvite(data, id) {
+      return data.status == 'pending' && data.token == id
+        && data.createdAt is timestamp && data.createdAt <= request.time
+        && request.time < data.createdAt + duration.value(7, 'd')
+        && (!('expiresAt' in data) || request.time < data.expiresAt);
+    }
+    function activationRole(inv) {
+      return inv.role == 'company_ceo' ? 'admin_compagnie'
+        : inv.role == 'comptable' ? (inv.get('agencyId', '') == '' ? 'company_accountant' : 'agency_accountant')
+        : inv.role;
+    }
+    function invitedProfile(uid, profile, id) {
+      let path = /databases/$(database)/documents/invitations/$(id);
+      let inv = get(path).data;
+      let accepted = getAfter(path).data;
+      return request.auth.uid == uid && request.auth.token.email_verified == true
+        && liveInvite(inv, id) && inv.email == request.auth.token.email
+        && profile.keys().hasOnly(['uid','nom','email','companyId','agencyId','role','invitationId','createdAt','lastLogin'])
+        && profile.uid == uid && profile.email == inv.email && profile.nom is string
+        && profile.companyId == inv.get('companyId', '') && profile.agencyId == inv.get('agencyId', '')
+        && profile.createdAt == request.time && profile.lastLogin == request.time
+        && profile.role == activationRole(inv)
+        && (profile.role in ['chefAgence','superviseur','agentCourrier','agency_accountant','guichetier',
+              'chefEmbarquement','agency_fleet_controller','escale_agent','escale_manager',
+              'financial_director','company_accountant','operator_digital','responsable_logistique']
+          || (inv.get('platformIssued', false) == true && profile.role == 'admin_compagnie'
+            && profile.companyId != '' && profile.agencyId == ''
+            && exists(/databases/$(database)/documents/companies/$(profile.companyId))))
+        && accepted.status == 'accepted' && accepted.uid == uid && accepted.acceptedAt == request.time;
+    }
     match /invitations/{invitationId} {
       function invitationAdminRole() {
         return hasUserRole('admin_compagnie') || hasUserRole('company_ceo');
@@ -2008,6 +2171,8 @@ function agencyAccountantCanPostCashBalance(companyId, accountId, isCreate) {
           'token',
           'createdAt',
           'createdBy',
+          'platformIssued', 'activateTrial',
+          'expiresAt',
           'companyId',
           'agencyId',
           'fullName',
@@ -2019,7 +2184,7 @@ function agencyAccountantCanPostCashBalance(companyId, accountId, isCreate) {
       }
       function publicInvitationGetOk() {
         return request.auth == null
-          && resource.data.get('status', '') == 'pending'
+          && liveInvite(resource.data, invitationId)
           && invitationTokenMatchesId(resource.data);
       }
       function invitationBelongsToAuthEmail(data) {
@@ -2069,38 +2234,40 @@ function agencyAccountantCanPostCashBalance(companyId, accountId, isCreate) {
           );
       }
       function canCreateInvitation() {
-        return isAuth()
-          && validInvitationCreateData()
-          && (
-            isPlatformAdmin()
-            || (
-              invitationAdminRole()
-              && userCompanyId() != ''
-              && request.resource.data.get('companyId', '') == userCompanyId()
-              && request.resource.data.get('role', '') != 'admin_platforme'
-            )
-            || (
-              invitationAgencyManagerRole()
-              && userCompanyId() != ''
-              && getUserAgencyId() != ''
-              && request.resource.data.get('companyId', '') == userCompanyId()
-              && request.resource.data.get('agencyId', '') == getUserAgencyId()
-              && !(request.resource.data.get('role', '') in ['admin_platforme', 'admin_compagnie', 'company_ceo'])
-            )
-          );
+        let data = request.resource.data;
+        let cid = userCompanyId();
+        let aid = getUserAgencyId();
+        return validInvitationCreateData()
+          && (!('activateTrial' in data) || (isPlatformAdmin() && data.activateTrial == true
+            && data.role == 'company_ceo' && data.platformIssued == true))
+          && (isPlatformAdmin() || (
+          !('platformIssued' in data) && cid != '' && data.companyId == cid
+          && !(data.role in ['admin_platforme','admin_compagnie','company_ceo','admin_company'])
+          && (invitationAdminRole() || (aid != '' && data.agencyId == aid
+            && data.role in ['guichetier','chefEmbarquement','agentCourrier','agency_accountant',
+              'comptable','escale_agent','agency_fleet_controller','superviseur']
+            && invitationAgencyManagerRole()))
+        ));
       }
       function invitationAcceptUpdateOk() {
         let changed = request.resource.data.diff(resource.data).affectedKeys();
         return invitationBelongsToAuthEmail(resource.data)
-          && resource.data.get('status', '') == 'pending'
+          && request.auth.token.email_verified == true
+          && liveInvite(resource.data, invitationId)
+          && !exists(/databases/$(database)/documents/users/$(request.auth.uid))
+          && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.invitationId == invitationId
           && request.resource.data.get('status', '') == 'accepted'
           && request.resource.data.get('uid', '') == request.auth.uid
           && request.resource.data.get('acceptedAt', null) == request.time
+          && (!resource.data.get('activateTrial', false) ||
+            getAfter(/databases/$(database)/documents/companies/$(resource.data.companyId)).data.subscription.currentPeriodStart == request.time)
           && changed.hasOnly(['status', 'acceptedAt', 'uid']);
       }
       function invitationAdminUpdateOk() {
         let changed = request.resource.data.diff(resource.data).affectedKeys();
         return canManageInvitationData(resource.data)
+          && resource.data.status == 'pending'
+          && request.resource.data.status in ['cancelled','revoked','expired']
           && request.resource.data.get('email', null) == resource.data.get('email', null)
           && request.resource.data.get('role', '') == resource.data.get('role', '')
           && request.resource.data.get('companyId', '') == resource.data.get('companyId', '')
@@ -2113,9 +2280,9 @@ function agencyAccountantCanPostCashBalance(companyId, accountId, isCreate) {
         || invitationBelongsToAuthEmail(resource.data)
         || canManageInvitationData(resource.data);
       allow list: if canManageInvitationData(resource.data);
-      allow create: if canCreateInvitation();
+      allow create: if isAuth() && canCreateInvitation();
       allow update: if invitationAcceptUpdateOk() || invitationAdminUpdateOk();
-      allow delete: if canManageInvitationData(resource.data);
+      allow delete: if resource.data.status == 'pending' && canManageInvitationData(resource.data);
     }
 
     /* Medias (platform assets). Authenticated read; platform admin writes only. */
@@ -2125,6 +2292,65 @@ function agencyAccountantCanPostCashBalance(companyId, accountId, isCreate) {
     }
 
     /* Plans catalog (subscription plans). Public read for plan selection; platform admin writes only. */
+    match /commercialPlanVersions/{id} {
+      function money(x) {
+        return x is int && x >= 0 && x <= 9007199254740991;
+      }
+      function validPack(p) {
+        let f = p.features;
+        return p.keys().hasOnly(['name','description','priceMonthly','includedOperations','overage',
+          'maxAgences','digitalFeePercent','feeGuichet','minimumMonthly','supportLevel','features','isTrial','trialDurationDays'])
+          && p.name is string && p.name.matches('.*[^ ].*') && p.name.size() <= 100
+          && p.description is string && p.description.size() <= 1000
+          && money(p.priceMonthly) && money(p.feeGuichet) && money(p.minimumMonthly) && money(p.maxAgences)
+          && p.digitalFeePercent is number && p.digitalFeePercent >= 0 && p.digitalFeePercent <= 100
+          && ((p.includedOperations == null && p.overage == null)
+            || (money(p.includedOperations) && p.includedOperations > 0 && money(p.overage)))
+          && p.supportLevel in ['basic','standard','priority','premium','enterprise']
+          && p.isTrial is bool && (p.isTrial ? (money(p.trialDurationDays) && p.trialDurationDays > 0) : p.trialDurationDays == null)
+          && f is map && f.size() == 14 && f.publicPage is bool && f.onlineBooking is bool && f.guichet is bool
+          && f.agencies is bool && f.departures is bool && f.boarding is bool && f.sessions is bool
+          && f.accounting is bool && f.reports is bool && f.finance is bool && f.treasury is bool
+          && f.performance is bool && f.anomalies is bool && f.advancedReports is bool
+          && (!f.onlineBooking || f.publicPage);
+      }
+      function header(d) {
+        return d.kind == 'head' && d.updatedAt == request.time
+          && d.keys().hasOnly(['kind','draft','version','publishedId','archived','sequence','updatedAt']);
+      }
+      function newVersion(d) {
+        let path = /databases/$(database)/documents/commercialPlanVersions/$(d.packId);
+        let previous = get(path).data;
+        let next = getAfter(path).data;
+        return d.keys().hasOnly(['kind','packId','version','pack','publishedAt'])
+          && d.kind == 'version' && d.publishedAt == request.time
+          && previous.kind == 'head' && !previous.archived && previous.draft != null
+          && d.pack == previous.draft && d.version == previous.version + 1
+          && next.publishedId == id && next.version == d.version && next.draft == null;
+      }
+      function publish(d) {
+        let path = /databases/$(database)/documents/commercialPlanVersions/$(d.publishedId);
+        let v = getAfter(path).data;
+        return !exists(path) && v.kind == 'version' && v.packId == id
+          && d.version == resource.data.version + 1 && d.draft == null && d.archived == false;
+      }
+      function advance(d) {
+        let delta = d.diff(resource.data).affectedKeys();
+        return resource.data.kind == 'head' && !resource.data.archived && header(d)
+          && d.sequence == resource.data.sequence + 1
+          && ((delta.hasOnly(['draft','updatedAt','sequence']) && validPack(d.draft))
+            || (delta.hasOnly(['archived','updatedAt','sequence']) && d.archived == true)
+            || (d.publishedId is string && d.publishedId != resource.data.publishedId && publish(d)));
+      }
+      allow read: if isPlatformAdmin();
+      allow create: if isPlatformAdmin() && (request.resource.data.kind == 'head'
+        ? (header(request.resource.data) && request.resource.data.version == 0
+          && request.resource.data.sequence == 1 && request.resource.data.publishedId == null
+          && request.resource.data.archived == false && validPack(request.resource.data.draft))
+        : newVersion(request.resource.data));
+      allow update: if isPlatformAdmin() && advance(request.resource.data);
+    }
+
     match /plans/{planId} {
       allow get, list: if true;
       allow create, update, delete: if isPlatformAdmin();
@@ -2193,10 +2419,140 @@ function agencyAccountantCanPostCashBalance(companyId, accountId, isCreate) {
        Multi-tenant: write restricted to own company; read for vitrine: anyone can read company doc + agences (public page).
        Platform admin (admin_platforme) may write any company. Public vitrine: get/list companies allowed for all (visitor may be logged in as another company).
     ===================== */
-    match /companies/{companyId} {
+    // Only approved storefront fields. Never copy a complete company document.
+    match /publicCompanies/{companyId} {
       allow get, list: if true;
-      allow create, update, delete: if isAuth() && (userCompanyId() == companyId || getUserRole() == 'admin_platforme');
-      allow update: if validOperationQuotaIncrementOnly();
+      function storefrontEditor() {
+        let changed = request.resource.data.diff(resource.data).affectedKeys();
+        let source = getAfter(/databases/$(database)/documents/companies/$(companyId)).data;
+        return userCompanyId() == companyId && getUserRole() == 'admin_compagnie'
+          && changed.hasOnly([
+            'logoUrl','banniereUrl','faviconUrl','accroche','instructionRecherche',
+            'couleurPrimaire','couleurSecondaire','couleurAccent','couleurTertiaire',
+            'themeStyle','about','services','footerConfig','socialMedia','mentionsLegales',
+            'conditionsUtilisation','politiqueConfidentialite','politiqueCookies'
+          ])
+          && !request.resource.data.diff(source).changedKeys().hasAny(changed)
+          && !request.resource.data.diff(source).addedKeys().hasAny(changed);
+      }
+      allow create, update: if isAuth() && (isPlatformAdmin() || (resource != null && storefrontEditor()))
+        && existsAfter(/databases/$(database)/documents/companies/$(companyId))
+        && request.resource.data.keys().hasOnly([
+          'nom','name','code','slug','customDomain','status','publicPageEnabled','onlineBookingEnabled',
+          'countryCode','pays','country','countryName','devise','currency','deviseSymbol',
+          'logoUrl','banniereUrl','imagesSlider','couleurPrimaire','couleurSecondaire',
+          'primaryColor','secondaryColor','themeStyle','templateId','description','descriptionCourte',
+          'about','adresse','telephone','telephonePrincipal','emailVitrine','services',
+          'faviconUrl','accroche','instructionRecherche','couleurAccent','couleurTertiaire',
+          'footerConfig','socialMedia','mentionsLegales','conditionsUtilisation',
+          'politiqueConfidentialite','politiqueCookies'
+        ]);
+    }
+    match /companies/{companyId} {
+      allow get, list: if isAuth() && (userCompanyId() == companyId || isPlatformAdmin());
+      // Keep the reservation ID (a bearer credential) out of the public availability feed.
+      match /holdLinks/{key} {
+        allow create: if request.resource.data.keys().hasOnly(['agencyId','id'])
+          && getAfter(/databases/$(database)/documents/companies/$(companyId)/agences/$(request.resource.data.agencyId)/reservations/$(request.resource.data.id)).data.holdId == key;
+      }
+      // A total changes by exactly one linked hold. Never trust a client-side sum.
+      match /holdTotals/{tripId} {
+        function validDelta(total) {
+          let key = total.lastHold;
+          let hold = /databases/$(database)/documents/companies/$(companyId)/publicHolds/$(key);
+          let previous = resource == null ? 0 : resource.data.seats;
+          return total.keys().hasOnly(['lastHold','seats','updatedAt'])
+            && total.updatedAt == request.time && total.seats is int && total.seats >= 0
+            && (!exists(hold)
+              ? (getAfter(hold).data.tripInstanceId == tripId
+                && total.seats == previous + getAfter(hold).data.seats
+                && total.seats <= getAfter(/databases/$(database)/documents/companies/$(companyId)/tripInstances/$(tripId)).data.remainingSeats)
+              : (!existsAfter(hold) && get(hold).data.tripInstanceId == tripId
+                && total.seats == previous - get(hold).data.seats));
+        }
+        allow create, update: if validDelta(request.resource.data);
+      }
+      match /publicHolds/{key} {
+        function linkedTotal(tid) {
+          let total = getAfter(/databases/$(database)/documents/companies/$(companyId)/holdTotals/$(tid)).data;
+          return total.lastHold == key && total.updatedAt == request.time;
+        }
+        function linkedSale() {
+          let link = getAfter(/databases/$(database)/documents/companies/$(companyId)/holdLinks/$(key)).data;
+          return getAfter(/databases/$(database)/documents/companies/$(companyId)/agences/$(link.agencyId)/reservations/$(link.id)).data;
+        }
+        allow list, get: if true;
+        allow create: if linkedTotal(request.resource.data.tripInstanceId) && linkedSale().holdId == key && linkedSale().seatHoldOnly == true
+          && request.resource.data == {'tripInstanceId':linkedSale().tripInstanceId,
+            'seats':linkedSale().seatsHeld,'expiresAt':linkedSale().expiresAt};
+        allow delete: if linkedTotal(resource.data.tripInstanceId) && (resource.data.expiresAt <= request.time.toMillis()
+          || (operatorProfile(companyId) && linkedSale().status in ['confirme','refuse','refused','annule']));
+      }
+      match /operationReceipts/{id} {
+        allow create: if request.resource.data.id == id
+          && getAfter(/databases/$(database)/documents/companies/$(companyId)).data.operationProof == request.resource.data
+          && getAfter(/databases/$(database)/documents/companies/$(companyId)).data.operationsUpdatedAt == request.time;
+      }
+      // Keep tenant settings editable without allowing a contract or usage rewrite.
+      function tenantSettingsOnly() {
+        return !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+          'plan', 'planId', 'planName', 'planType', 'subscription', 'subscriptionStatus',
+          'price', 'priceMonthly', 'includedOperations', 'overage', 'maxAgences',
+          'quotaReservations', 'digitalFeePercent', 'feeGuichet', 'minimumMonthly',
+          'commission', 'commissionRate', 'supportLevel', 'nextBillingDate',
+          'onlineBookingEnabled','publicPageEnabled','guichetEnabled','status',
+          'trialEndsAt', 'lastPaymentAt', 'graceUntil', 'totalPaymentsReceived',
+          'totalDigitalRevenueGenerated', 'totalDigitalFeesCollected',
+          'currentMonth', 'currentOperationsMonth', 'currentMonthOperations', 'operationsUpdatedAt', 'operationProof'
+        ]);
+      }
+      function publishedContract(c) {
+        let sub = c.subscription;
+        let h = get(/databases/$(database)/documents/commercialPlanVersions/$(sub.planId)).data;
+        let v = get(/databases/$(database)/documents/commercialPlanVersions/$(sub.versionId)).data;
+        return h.kind == 'head' && !h.archived && h.publishedId == sub.versionId
+          && v.kind == 'version' && v.packId == sub.planId && v.pack == sub.snapshot
+          && c.planId == sub.planId && c.plan == v.pack.name && sub.planName == v.pack.name
+          && sub.status == c.subscriptionStatus && sub.planType == c.planType
+          && c.digitalFeePercent == v.pack.digitalFeePercent && c.feeGuichet == v.pack.feeGuichet
+          && c.minimumMonthly == v.pack.minimumMonthly && c.maxAgences == v.pack.maxAgences
+          && c.supportLevel == v.pack.supportLevel && c.publicPageEnabled == v.pack.features.publicPage
+          && c.onlineBookingEnabled == v.pack.features.onlineBooking && c.guichetEnabled == v.pack.features.guichet
+          && !('currentPeriodStart' in sub) && !('trialEndsAt' in c)
+          && ((sub.planType == 'trial' && v.pack.isTrial && sub.status == 'pending_activation')
+            || (sub.planType == 'paid' && sub.status == 'active'));
+      }
+      function startTrial() {
+        let profile = getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+        let invite = getAfter(/databases/$(database)/documents/invitations/$(profile.invitationId)).data;
+        let c = request.resource.data;
+        return profile.role == 'admin_compagnie' && profile.companyId == companyId
+          && profile.createdAt == request.time && invite.companyId == companyId
+          && invite.uid == request.auth.uid && invite.role == 'company_ceo' && invite.platformIssued
+          && invite.activateTrial && invite.status == 'accepted' && invite.acceptedAt == request.time
+          && resource.data.subscription.status == 'pending_activation'
+          && resource.data.subscription.snapshot.isTrial && resource.data.subscription.versionId is string
+          && c.diff(resource.data).affectedKeys().hasOnly(['subscription','subscriptionStatus'])
+          && c.subscription.diff(resource.data.subscription).affectedKeys().hasOnly(['status','currentPeriodStart'])
+          && c.subscription.status == 'trial' && c.subscriptionStatus == 'trial'
+          && c.subscription.currentPeriodStart == request.time;
+      }
+      allow create: if isPlatformAdmin() && (!('subscription' in request.resource.data)
+        || !(request.resource.data.subscription is map) || !('versionId' in request.resource.data.subscription)
+        || publishedContract(request.resource.data));
+      allow delete: if isPlatformAdmin();
+      allow update: if isAuth() && resource.data.get('subscriptionStatus','') == 'pending_activation'
+        && request.resource.data.get('subscriptionStatus','') == 'trial' && startTrial();
+      allow update: if validOperationQuotaIncrementOnly(companyId);
+      allow update: if isAuth() && getUserRole() == 'admin_platforme'
+        && (!(resource.data.get('subscription',{}) is map) || !('versionId' in resource.data.get('subscription',{}))
+          || !request.resource.data.diff(resource.data).affectedKeys().hasAny(['subscription','planId','plan',
+            'digitalFeePercent','feeGuichet','minimumMonthly','maxAgences','supportLevel','planType','subscriptionStatus']))
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+          'currentMonth', 'currentOperationsMonth', 'currentMonthOperations', 'operationsUpdatedAt', 'operationProof'
+        ]);
+      allow update: if isAuth() && userCompanyId() == companyId && tenantSettingsOnly();
+
 
       // Payment method configurations per company (used by CompanyPaymentSettingsPage)
       match /paymentConfigs/{configId} {
@@ -2303,10 +2659,45 @@ function agencyAccountantCanPostCashBalance(companyId, accountId, isCreate) {
         );
       }
 
-      /* Trip instances (daily departures). Read: public. Create: public only when initial state (lazy creation on search). Update: (1) same company or platform for full updates; (2) unauthenticated allowed only to increment reservedSeats + updatedAt (public reservation flow). Status: code uses lowercase 'scheduled'. */
+      // Lazy public instantiation must reproduce a real weekly departure.
       match /tripInstances/{tripInstanceId} {
         allow get, list: if true;
+        function scheduledPublicSlot(d) {
+          let template = get(/databases/$(database)/documents/companies/$(companyId)/agences/$(d.agencyId)/weeklyTrips/$(d.weeklyTripId)).data;
+          let date = d.date.split('-');
+          let day = timestamp.date(int(date[0]),int(date[1]),int(date[2]));
+          let weekday = ['lundi','mardi','mercredi','jeudi','vendredi','samedi','dimanche'][(int(day.toMillis() / 86400000)+3)%7];
+          return d.companyId == companyId && d.date.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}')
+            && day == d.departureDate && day >= request.time.date() - duration.value(1,'d')
+            && day <= request.time.date() + duration.value(7,'d')
+            && template.get('active',true) && template.get('disabled',false) == false
+            && template.get('agencyId',d.agencyId) == d.agencyId
+            && template.get('companyId',companyId) == companyId
+            && template.get('routeId',null) == d.routeId
+            && d.departureTime in template.horaires[weekday] && d.time == d.departureTime
+            && tripInstanceId == d.weeklyTripId + '_' + d.date + '_' + d.departureTime.replace(':','-')
+            && d.departureCity == template.get('departureCity',template.get('departure',''))
+            && d.arrivalCity == template.get('arrivalCity',template.get('arrival',''))
+            && d.departure == d.departureCity && d.arrival == d.arrivalCity
+            && d.price > 0 && d.price == template.get('price',template.get('prix',0))
+            && d.capacity is int && d.capacity > 0
+            && d.capacity == template.get('places',template.get('seats',template.get('seatCapacity',template.get('capacity',template.get('capacitySeats',0)))))
+            && d.seatCapacity == d.capacity && d.capacitySeats == d.capacity
+            && d.remainingSeats == d.capacity && d.passengerCount == 0 && d.parcelCount == 0;
+        }
+        function respectsOnlineHolds() {
+          let total = /databases/$(database)/documents/companies/$(companyId)/holdTotals/$(tripInstanceId);
+          return !existsAfter(total) || request.resource.data.remainingSeats >= getAfter(total).data.seats;
+        }
+        function onlineStockCommit() {
+          let company = getAfter(/databases/$(database)/documents/companies/$(companyId)).data;
+          let p = company.operationProof;
+          return company.operationsUpdatedAt == request.time && p.kind == 'online'
+            && getAfter(/databases/$(database)/documents/companies/$(companyId)/agences/$(p.agencyId)/reservations/$(p.id)).data.tripInstanceId == tripInstanceId;
+        }
         allow create: if request.resource.data.get('reservedSeats', 0) == 0
+          && ((isAuth() && userCompanyId() == companyId && getUserRole() in ['admin_compagnie','chefAgence','guichetier','chefEmbarquement','escale_agent','escale_manager','responsable_logistique'])
+            || scheduledPublicSlot(request.resource.data))
           && (request.resource.data.get('status', '') == 'scheduled' || request.resource.data.get('status', '') == 'SCHEDULED')
           && request.resource.data.get('agencyId', '') != ''
           && request.resource.data.get('date', '') != ''
@@ -2314,33 +2705,32 @@ function agencyAccountantCanPostCashBalance(companyId, accountId, isCreate) {
           && request.resource.data.get('departureCity', '') != ''
           && request.resource.data.get('arrivalCity', '') != '';
         /* Reservation definitive de sieges : utilisateurs internes authentifies uniquement. */
+        allow update: if operatorProfile(companyId) && onlineStockCommit()
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reservedSeats','remainingSeats','passengerCount','updatedAt','segments'])
+          && request.resource.data.remainingSeats >= 0
+          && request.resource.data.reservedSeats > resource.data.get('reservedSeats',0);
         allow update: if (
             isAuth()
+            && getUserRole() != 'operator_digital'
             && (
               userCompanyId() == companyId
               || userAgencyBelongsToCompany(companyId)
               || getUserRole() == 'admin_platforme'
-              || getUserRole() == 'operator_digital'
             )
             && (
               isGuichetier()
               || getUserRole() == 'escale_agent'
               || getUserRole() == 'escale_manager'
-              || getUserRole() == 'operator_digital'
               || isBoardingOfficer()
               || getUserRole() == 'admin_compagnie'
               || getUserRole() == 'admin_platforme'
             )
             && request.resource.data.diff(resource.data).affectedKeys()
               .hasOnly(['reservedSeats', 'remainingSeats', 'passengerCount', 'updatedAt', 'segments'])
-            && (
-              getUserRole() == 'operator_digital'
-              || (
-                request.resource.data.get('reservedSeats', 0) >= resource.data.get('reservedSeats', 0)
-                && request.resource.data.get('passengerCount', 0) >= resource.data.get('passengerCount', 0)
-                && request.resource.data.get('remainingSeats', 999999) <= resource.data.get('remainingSeats', 999999)
-              )
-            )
+            && request.resource.data.get('reservedSeats', 0) >= resource.data.get('reservedSeats', 0)
+            && request.resource.data.get('passengerCount', 0) >= resource.data.get('passengerCount', 0)
+            && request.resource.data.get('remainingSeats', 999999) <= resource.data.get('remainingSeats', 999999)
+            && request.resource.data.get('remainingSeats', 0) >= 0 && respectsOnlineHolds()
           );
         allow delete: if false;
         /* Progression bus par escale (arrivee/depart). Lecture: public. Ecriture: embarquement (depart origine), chef agence, escales, admin. */
@@ -2422,7 +2812,10 @@ function agencyAccountantCanPostCashBalance(companyId, accountId, isCreate) {
             && agencyId is string
             && agencyId != ''
             && reservationId is string
-            && reservationId != ''
+            && reservationId != '' && txId == 'online_' + reservationId
+            && request.resource.data.currency == 'XOF'
+            && get(reservationPath).data.paymentChannel == 'online'
+            && get(reservationPath).data.montant == request.resource.data.amount
             && request.resource.data.get('amount', 0) > 0
             && exists(reservationPath)
             && get(reservationPath).data.get('status', '') == 'confirme'
@@ -2457,14 +2850,15 @@ function agencyAccountantCanPostCashBalance(companyId, accountId, isCreate) {
           escaleUserCanReadCompany(companyId) ||
           canWriteAgencyScopedFinance(companyId)
         );
-        allow create: if operatorDigitalCanCreateOnlineCashTransaction() || (isAuth() && (
+        allow create: if operatorDigitalCanCreateOnlineCashTransaction() || (request.resource.data.get("sourceType","") != "online" && isAuth() && (
           userCompanyId() == companyId ||
           getUserRole() == 'admin_platforme' ||
           escaleUserCanReadCompany(companyId) ||
           canWriteAgencyScopedFinance(companyId) ||
           (getUserRole() == 'operator_digital' && userAgencyBelongsToCompany(companyId))
         ));
-        allow update: if isAuth() && (
+        allow update: if resource.data.get('sourceType','') != 'online'
+          && request.resource.data.get('sourceType','') != 'online' && isAuth() && (
           userCompanyId() == companyId ||
           getUserRole() == 'admin_platforme' ||
           escaleUserCanReadCompany(companyId) ||
@@ -2538,11 +2932,7 @@ function agencyAccountantCanPostCashBalance(companyId, accountId, isCreate) {
       match /agences/{agencyId} {
         allow get: if request.auth == null || userCompanyId() == companyId || getUserRole() == 'admin_platforme' || escaleUserCanReadCompany(companyId)
           || (isAuth() && (getUserRole() == 'escale_agent' || getUserRole() == 'escale_manager') && agencyId == getUserAgencyId());
-        allow list: if request.auth == null || (request.auth != null && (
-          request.auth.token.role == 'admin_platforme' ||
-          request.auth.token.companyId != null ||
-          request.auth.token.compagnieId != null
-        ));
+        allow list: if request.auth == null || userCompanyId() == companyId || isPlatformAdmin();
         allow create, update: if isAuth() && (userCompanyId() == companyId || getUserRole() == 'admin_platforme');
         allow delete: if false;
 
@@ -2881,17 +3271,17 @@ function agencyAccountantCanPostCashBalance(companyId, accountId, isCreate) {
         match /reservations/{reservationId} {
 
           /* Creation publique. Lecture reservee aux utilisateurs compagnie ; acces billet public = via publicReservations (doc id = publicToken) uniquement. */
-          allow create: if (
-            request.auth == null
-            || publicOnlineReservationCreate(companyId, agencyId)
-            || userCompanyId() == companyId
-            || getUserRole() == 'admin_platforme'
-            || (
-              userAgencyBelongsToCompany(companyId)
-              && getUserAgencyId() == request.resource.data.get('agencyId', '')
-            )
-          )
-            && reservationCreatePaymentChannelShapeOk();
+          function validHold(sale) {
+            let link = /databases/$(database)/documents/companies/$(companyId)/holdLinks/$(sale.holdId);
+            let hold = /databases/$(database)/documents/companies/$(companyId)/publicHolds/$(sale.holdId);
+            return sale.holdId.matches('^[A-Za-z0-9]{20}$') && sale.holdId != reservationId
+              && !exists(link) && getAfter(link).data == {'id':reservationId,'agencyId':agencyId}
+              && !exists(hold) && existsAfter(hold);
+          }
+          allow create: if reservationCreatePaymentChannelShapeOk() && (
+            (request.resource.data.paymentChannel == 'guichet' && freshReceipt(companyId,reservationId,agencyId,'guichet'))
+            || (publicOnlineReservationCreate(companyId,agencyId) && onlineSale(companyId,agencyId,request.resource.data)
+              && validHold(request.resource.data)));
           /* get : compagnie / agence rattachee / admin_platforme ; ou public pour resa en_ligne (upload preuve, recu, mon-billet). list : jamais en public. */
           allow get: if (isAuth() && (
               userCompanyId() == companyId
@@ -2930,6 +3320,10 @@ function agencyAccountantCanPostCashBalance(companyId, accountId, isCreate) {
             || request.auth.token.compagnieId == companyId
           );
 
+          allow update: if request.resource.data.get('status','') == 'confirme'
+            && freshReceipt(companyId,reservationId,agencyId,'online')
+            && operatorDigitalCanCommitOnlineReservation(companyId, agencyId)
+            && settledSale(companyId,agencyId,reservationId);
           /* =============================
              UPDATE 1 — APRES CREATION
              (publicToken / publicUrl ; updatedAt optionnel pour conformite)
@@ -2939,8 +3333,8 @@ function agencyAccountantCanPostCashBalance(companyId, accountId, isCreate) {
             resource.data.canal == "en_ligne" &&
             reservationAwaitingOnlinePaymentProof() &&
             (
-              request.resource.data.diff(resource.data).changedKeys().hasOnly(["publicToken", "publicUrl"])
-              || request.resource.data.diff(resource.data).changedKeys().hasOnly(["publicToken", "publicUrl", "updatedAt"])
+              request.resource.data.diff(resource.data).affectedKeys().hasOnly(["publicToken", "publicUrl"])
+              || request.resource.data.diff(resource.data).affectedKeys().hasOnly(["publicToken", "publicUrl", "updatedAt"])
             )
           );
 
@@ -2948,19 +3342,14 @@ function agencyAccountantCanPostCashBalance(companyId, accountId, isCreate) {
              UPDATE 2 — SOUMISSION PREUVE (public ou utilisateur connecte)
              Passage en_attente_paiement → preuve_recue. UploadPreuvePage.
           ============================= */
-          allow update: if (
-            publicOnlineProofSubmitOk(companyId, agencyId)
-          );
-          allow update: if (
-            (resource.data.get('canal', '') == '' || (resource.data.get('canal', '') is string && resource.data.get('canal', '').toLowerCase().replace(' ', '_') == "en_ligne")) &&
-            reservationAwaitingOnlinePaymentProof() &&
-            (request.resource.data.get('statut', '') == "preuve_recue" || (request.resource.data.get('statut', '') is string && request.resource.data.get('statut', '').toLowerCase() == "preuve_recue"))
-          );
-          allow update: if (
-            reservationAwaitingOnlinePaymentProof() &&
-            request.resource.data.get('statut', '') == "preuve_recue"
-          );
-          allow update: if operatorDigitalCanCommitOnlineReservation(companyId, agencyId);
+          allow update: if publicOnlineProofSubmitOk(companyId, agencyId)
+            && resource.data.expiresAt > request.time.toMillis()
+            && request.resource.data.statut == request.resource.data.status
+            && request.resource.data.payment.status in ['pending','auto_detected','declared_paid']
+            && request.resource.data.payment.get('amount',resource.data.montant) == resource.data.montant
+            && request.resource.data.payment.get('totalAmount',resource.data.montant) == resource.data.montant
+            && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['seatHoldOnly','seatsHeld','canal','paymentChannel']);
+
           allow update: if operatorDigitalCanRejectOnlineReservation(companyId, agencyId);
           allow update: if operatorDigitalCanFinalizeOnlineReservation(companyId, agencyId);
 
@@ -2986,7 +3375,11 @@ function agencyAccountantCanPostCashBalance(companyId, accountId, isCreate) {
             userCompanyId() == companyId
             || userAgencyBelongsToCompany(companyId)
             || getUserRole() == 'admin_platforme'
-          ) && (!isBoardingOfficer() || isBoardingOperationalUpdate()) && (
+          ) && (resource.data.get('paymentChannel','') != 'online'
+            || !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+              'companyId','agencyId','paymentChannel','canal','montant','payment','paymentStatus','status','statut',
+              'seatsHeld','seatsGo','seatHoldOnly','holdId','tripInstanceId','seatsCommittedAt','validatedBy','ticketValidatedAt'
+            ])) && (!isBoardingOfficer() || isBoardingOperationalUpdate()) && (
             (
               getUserRole() == 'operator_digital' ||
               /* Validation finale chef/compta : autoriser le marquage validatedAt/updatedAt
@@ -4230,8 +4623,11 @@ match /accounts/{accountId} {
       match /payments/{paymentId} {
         /** Visiteur (auth ou anonyme) : creation pending+online pour la caisse digitale. */
         function visitorOnlinePendingPaymentCreate() {
+          let sale = get(/databases/$(database)/documents/companies/$(companyId)/agences/$(request.resource.data.agencyId)/reservations/$(paymentId)).data;
           return request.resource.data.get('status', '') == 'pending'
             && request.resource.data.get('channel', '') == 'online'
+            && sale.paymentChannel == 'online' && sale.montant == request.resource.data.amount
+            && request.resource.data.get('validatedAt',null) == null && request.resource.data.get('validatedBy',null) == null
             && request.resource.data.get('companyId', '') == companyId
             && request.resource.data.get('reservationId', '') == paymentId
             && request.resource.data.get('agencyId', '') != ''
@@ -4246,8 +4642,8 @@ match /accounts/{accountId} {
             && resource.data.get('reservationId', '') == paymentId
             && resource.data.get('channel', '') == 'online');
         allow list: if isAuth() && (userCompanyId() == companyId || getUserRole() == 'admin_platforme');
-        allow create: if visitorOnlinePendingPaymentCreate()
-          || courierCashPaymentCreateOk(companyId)
+        allow create: if request.resource.data.get('channel','') == 'online' ? visitorOnlinePendingPaymentCreate()
+          : courierCashPaymentCreateOk(companyId)
           || (
             isAuth()
             && (userCompanyId() == companyId || getUserRole() == 'admin_platforme')
@@ -4262,26 +4658,26 @@ match /accounts/{accountId} {
           );
         /* setDoc sur doc existant = update : idempotence (double envoi preuve / course). */
         /* Mise a jour staff : meme tenant (companyId profil / token) ou roles siege / operateur digital rattache a la compagnie. */
+        allow update: if resource.data.channel == 'online' && operatorProfile(companyId)
+          && resource.data.status == 'pending' && request.resource.data.status == 'validated'
+          && resource.data.reservationId == paymentId && resource.data.companyId == companyId
+          && request.resource.data.validatedBy == request.auth.uid
+          && request.resource.data.validatedAt == request.time && request.resource.data.updatedAt == request.time
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','validatedAt','validatedBy','updatedAt'])
+          && freshReceipt(companyId,paymentId,resource.data.agencyId,'online');
         allow update: if canValidateGuichetPayment(companyId);
-        allow update: if (isAuth() && (
-            userCompanyId() == companyId
-            || getUserRole() == 'admin_platforme'
-            || getUserRole() == 'operator_digital'
-          ) && (
+        allow update: if ((resource.data.get("channel","") != "online" || (request.resource.data.get("status","") == "rejected" && resource.data.status == "pending")) && isAuth()
+          && (userCompanyId() == companyId || getUserRole() == 'admin_platforme')
+          && !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+            'amount', 'currency', 'companyId', 'reservationId', 'agencyId', 'channel'
+          ]) && (
             !request.resource.data.diff(resource.data).affectedKeys().hasAny(['status'])
-            || request.resource.data.get('status', '') == 'rejected'
-            || canAccessSensitiveCompanyFinance(companyId)
-            || (
-              getUserRole() == 'operator_digital'
-              && resource.data.get('companyId', '') == companyId
-              && resource.data.get('channel', '') == 'online'
+            || (request.resource.data.get('status', '') == 'rejected'
               && resource.data.get('status', '') == 'pending'
-              && request.resource.data.get('status', '') == 'validated'
-              && request.resource.data.get('validatedBy', '') == request.auth.uid
-              && request.resource.data.get('validatedAt', null) == request.time
-              && request.resource.data.get('updatedAt', null) == request.time
-              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'validatedAt', 'validatedBy', 'updatedAt'])
-            )
+              && resource.data.get('channel', '') == 'online'
+              && getUserRole() == 'operator_digital')
+            || canAccessSensitiveCompanyFinance(companyId)
+
           ))
           || canValidateGuichetPayment(companyId)
           || canValidateCourierPayment(companyId)
@@ -4294,13 +4690,13 @@ match /accounts/{accountId} {
             && request.resource.data.get('amount', 0) == resource.data.get('amount', -1)
             && request.resource.data.get('agencyId', '') == resource.data.get('agencyId', '')
           );
-        allow delete: if isAuth() && (userCompanyId() == companyId || getUserRole() == 'admin_platforme');
+        allow delete: if isAuth() && getUserRole() == 'admin_platforme';
       }
 
       /* Subscription (plan) — required for useCapabilities / menus. CEO and company users must read. */
       match /subscription/{docId} {
         allow get, list: if isAuth() && (userCompanyId() == companyId || getUserRole() == 'admin_platforme');
-        allow create, update, delete: if isAuth() && (getUserRole() == 'admin_compagnie' || getUserRole() == 'admin_platforme') && (userCompanyId() == companyId || getUserRole() == 'admin_platforme');
+        allow create, update, delete: if isAuth() && getUserRole() == 'admin_platforme';
       }
 
       /**
@@ -4397,9 +4793,22 @@ match /accounts/{accountId} {
        LOGISTICS (Courrier) — company-scoped, same-tenant only.
        responsable_logistique: read-only (visibility, no courier finance management).
     ===================== */
+    match /companies/{companyId}/logistics/{root} {
+      function logisticsWriter() {
+        return isAuth() && (userCompanyId() == companyId || getUserRole() == 'admin_platforme') && !isResponsableLogistique();
+      }
+      allow write: if logisticsWriter();
+      match /{kind}/{id} {
+        allow update, delete: if logisticsWriter();
+        allow create: if logisticsWriter() && (root != 'data' || kind != 'shipments'
+          || freshReceipt(companyId, id, request.resource.data.originAgencyId, 'shipment'));
+        match /{sub}/{subId}/{rest=**} {
+          allow write: if logisticsWriter();
+        }
+      }
+    }
     match /companies/{companyId}/logistics/{path=**} {
       allow read: if isAuth() && (userCompanyId() == companyId || getUserRole() == 'admin_platforme' || (isResponsableLogistique() && userCompanyId() == companyId));
-      allow write: if isAuth() && (userCompanyId() == companyId || getUserRole() == 'admin_platforme') && !isResponsableLogistique();
     }
 
     /* Courier shipments (courrier) live under: companies/{companyId}/logistics/data/shipments/{shipmentId}
@@ -4429,7 +4838,10 @@ match /accounts/{accountId} {
     match /users/{userId} {
       allow get: if isAuth() && (request.auth.uid == userId || adminCanWriteUserDocument());
       allow list: if adminCanWriteUserDocument();
-      allow create: if adminCanWriteUserDocument();
+      allow create: if (isAuth() && request.auth.uid == userId
+          && 'invitationId' in request.resource.data
+          && invitedProfile(userId, request.resource.data, request.resource.data.invitationId))
+        || adminCanWriteUserDocument();
       allow update: if adminCanWriteUserDocument() || selfUserNotificationUpdateOk(userId);
     }
 

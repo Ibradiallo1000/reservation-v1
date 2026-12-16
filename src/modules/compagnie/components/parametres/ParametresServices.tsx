@@ -1,9 +1,10 @@
+import { updatePublishedCompany } from "@/shared/publicCompany";
 // =============================================
 // src/pages/ParametresServices.tsx
 // VERSION MULTI-RÔLE (CEO + ADMIN PLATEFORME)
 // =============================================
 import React, { useEffect, useState } from 'react';
-import { doc, getDoc, updateDoc } from 'firebase/firestore';
+import { doc, getDoc } from 'firebase/firestore';
 import { db } from '@/firebaseConfig';
 import {
   Wifi,
@@ -150,7 +151,7 @@ const ParametresServices: React.FC<Props> = ({ companyId }) => {
     if (!companyId) return;
 
     try {
-      await updateDoc(doc(db, 'companies', companyId), {
+      await updatePublishedCompany(doc(db, 'companies', companyId), {
         services: selectedServices,
       });
 

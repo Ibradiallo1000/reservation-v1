@@ -15,6 +15,22 @@ const weekly: ComparisonWeeklyTrip[] = [
 ];
 
 describe("company comparison criteria", () => {
+  it("compares all returned days in chronological order without injecting today", () => {
+    const search = {from: "Bamako", to: "Ségou"};
+    expect(validateComparisonCriteria(search, "2026-07-18")).toEqual({});
+    const trip = {companyId:"c1", departure:search.from, arrival:search.to, date:"2026-07-20", price:5000};
+    const rows = aggregateCompanyComparisons({criteria:search,companies,weeklyTrips:[],instances:[
+      {...trip,id:"1",time:"08:00",date:"2026-07-22",price:3500},
+      {...trip,id:"2",time:"17:00"},
+      {...trip,id:"3",time:"14:00"},
+      {...trip,id:"4",time:"07:00",companyId:"c2",date:"2026-07-21"},
+      {...trip,id:"5",time:"06:00",status:"cancelled",price:100},
+    ]});
+    expect(sortCompanyComparisons(rows,"time")[0]).toMatchObject({
+      name:"Alpha",minimumPrice:3500,nextDepartureTime:"14:00",departureCount:3,
+      schedule:[{date:"2026-07-20",times:["14:00","17:00"]},{date:"2026-07-22",times:["08:00"]}],
+    });
+  });
   it("validates required, different cities and real dates", () => {
     expect(validateComparisonCriteria({ from: "", to: "", date: "" }, "2026-07-18")).toHaveProperty("from");
     expect(validateComparisonCriteria({ from: "Ségou", to: "segou", date: "2026-07-20" }, "2026-07-18")).toHaveProperty("to");

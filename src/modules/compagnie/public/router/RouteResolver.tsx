@@ -72,8 +72,6 @@ const RESERVED = new Set([
   "compagnie",
 ]);
 
-/** cache mémoire par session — clé = slug (path ou subdomain) */
-const memoryCache = new Map<string, Company>();
 
 /* ---------------------------------------------------------------------------------- */
 
@@ -101,7 +99,6 @@ export default function RouteResolver() {
   const pathBase = slugFromSubdomain ? "" : (slug ?? "");
 
   const [company, setCompany] = useState<Company | null>(null);
-  const [companyId, setCompanyId] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
   const [notFound, setNotFound] = useState(false);
   const [error, setError] = useState<Error | null>(null);
@@ -137,7 +134,7 @@ export default function RouteResolver() {
     };
   }, []);
 
-  // 1) Résolution du slug -> id de compagnie (avec cache) puis abonnement live
+  // Resolve the current slug before subscribing to its projection.
   useEffect(() => {
     let alive = true;
     let unsubscribe: (() => void) | null = null;
@@ -147,7 +144,6 @@ export default function RouteResolver() {
       setError(null);
       setNotFound(false);
       setCompany(null);
-      setCompanyId(null);
 
       // garde-fous
       if (!slug || RESERVED.has(slug.toLowerCase())) {
@@ -157,46 +153,18 @@ export default function RouteResolver() {
         return;
       }
 
-      // Essai cache mémoire
-      const cached = memoryCache.get(slug);
-      if (cached) {
-        if (!alive) return;
-        setCompany(cached);
-        setCompanyId(cached.id);
-        setLoading(false);
-      }
-
-      // Essai sessionStorage
-      if (!cached) {
-        try {
-          const raw = sessionStorage.getItem(`company-${slug}`);
-          if (raw) {
-            const parsed = JSON.parse(raw) as Company;
-            memoryCache.set(slug, parsed);
-            if (!alive) return;
-            setCompany(parsed);
-            setCompanyId(parsed.id);
-            setLoading(false);
-          }
-        } catch {
-          /* ignore */
-        }
-      }
-
-      // Firestore : d’abord par slug, sinon par ID = slug
       try {
         let id: string | null = null;
-        if (!cached && !companyId) {
-          const bySlugQ = query(collection(db, "companies"), where("slug", "==", slug));
+        {
+          const bySlugQ = query(collection(db, "publicCompanies"), where("slug", "==", slug));
           const bySlugSnap = await getDocs(bySlugQ);
+          if (bySlugSnap.size > 1) throw new Error("Slug ambigu");
           if (!bySlugSnap.empty) {
             id = bySlugSnap.docs[0].id;
           } else {
-            const byIdSnap = await getDoc(doc(db, "companies", slug));
+            const byIdSnap = await getDoc(doc(db, "publicCompanies", slug));
             if (byIdSnap.exists()) id = byIdSnap.id;
           }
-        } else {
-          id = (cached || company)?.id || companyId;
         }
 
         if (!id) {
@@ -206,24 +174,22 @@ export default function RouteResolver() {
           return;
         }
 
+        if (!alive) return;
         // Abonnement live → reflète instantanément tout changement (pas besoin de refresh)
         unsubscribe = onSnapshot(
-          doc(db, "companies", id),
+          doc(db, "publicCompanies", id),
           (snap) => {
             if (!alive) return;
-            if (!snap.exists()) {
+            if (!snap.exists() || (snap.data().slug !== slug && id !== slug)) {
+              setLoading(false);
               setNotFound(true);
               setCompany(null);
-              setCompanyId(null);
+
               return;
             }
             const normalized = validateCompany(id!, slug!, snap.data());
-            setCompanyId(id!);
+
             setCompany(normalized);
-            memoryCache.set(slug!, normalized);
-            try {
-              sessionStorage.setItem(`company-${slug}`, JSON.stringify(normalized));
-            } catch { /* quota / private */ }
             setLoading(false);
           },
           (err) => {
@@ -301,7 +267,7 @@ export default function RouteResolver() {
 
   // 2) GARDES FONCTIONNELLES par plan
   // Si la page publique est désactivée (ex: plan Start), on bloque toute la vitrine
-  if (company.publicPageEnabled === false) {
+  if (company.status !== "actif" || company.publicPageEnabled !== true) {
     return (
       <div className="min-h-screen flex flex-col items-center justify-center p-6">
         <h1 className="text-2xl font-bold text-red-600 mb-4">Site désactivé</h1>
@@ -314,8 +280,8 @@ export default function RouteResolver() {
   }
 
   // Si la réservation en ligne est désactivée, on bloque les écrans de booking
-  const blocksOnline = !company.onlineBookingEnabled;
-  const isOnlineRoute = subPath === "booking" || subPath === "receipt" || subPath === "confirmation" || subPath === "upload-preuve" || subPath === "payment" || subPath === "reservation" || subPath === "details" || subPath === "retrouver-reservation";
+  const blocksOnline = company.onlineBookingEnabled !== true;
+  const isOnlineRoute = subPath === "resultats" || subPath === "booking" || subPath === "receipt" || subPath === "confirmation" || subPath === "upload-preuve" || subPath === "payment" || subPath === "reservation" || subPath === "details" || subPath === "retrouver-reservation";
   if (blocksOnline && isOnlineRoute) {
     return (
       <div className="min-h-screen flex flex-col items-center justify-center p-6">
@@ -333,10 +299,10 @@ export default function RouteResolver() {
 
   switch (subPath) {
     case "resultats":
-      content = <ResultatsAgencePage {...common} />;
+      content = <ResultatsAgencePage key={company.id} {...common} />;
       break;
     case "booking":
-      content = <ReservationClientPage />;
+      content = <ReservationClientPage key={company.id} />;
       break;
     case "payment":
       content = <PaymentMethodPage slug={slug ?? undefined} />;
@@ -377,7 +343,7 @@ export default function RouteResolver() {
       content = <LoginPage company={company} />;
       break;
     case null:
-      content = <PublicCompanyPage {...common} isMobile={isMobile} />;
+      content = <PublicCompanyPage key={company.id} {...common} isMobile={isMobile} />;
       break;
     default:
       content = <PageNotFound />;

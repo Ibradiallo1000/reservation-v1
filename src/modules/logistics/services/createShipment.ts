@@ -138,7 +138,7 @@ export async function createShipment(params: CreateShipmentParams): Promise<Crea
       shipmentNumber = `${params.companyCode}-${params.agencyCode}-${params.agentCode}-${String(nextSeq).padStart(SHIPMENT_SEQ_PAD, "0")}`;
     }
 
-    await assertAndIncrementOperationInTransaction(tx, companyRef, operationPlans);
+    await assertAndIncrementOperationInTransaction(tx, companyRef, { kind: "shipment", id: shipmentId, agencyId: params.originAgencyId }, operationPlans);
 
     if (counterRef && nextSeq != null) {
       tx.set(counterRef, { lastSeq: nextSeq, updatedAt: Timestamp.now() }, { merge: true });

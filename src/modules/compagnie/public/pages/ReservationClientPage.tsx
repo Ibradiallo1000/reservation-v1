@@ -11,7 +11,7 @@ import {
   query,
   where,
   doc,
-  runTransaction,
+  writeBatch,
   setDoc,
   serverTimestamp,
   getDoc,
@@ -26,13 +26,12 @@ import {
 } from '@/modules/compagnie/tripInstances/tripInstanceService';
 import { normalizeTripInstanceTime } from '@/modules/compagnie/tripInstances/generateTripInstancesFromWeeklyTrips';
 import {
-  fetchPendingOnlineHoldSeatsMap,
-  onlineHoldCompositeKey,
+  fetchPendingOnlineHoldSeatsMap, changeHoldTotal, releaseExpiredHolds,
 } from '@/modules/compagnie/tripInstances/onlineReservationHolds';
-import { tripInstanceRemainingFromDoc } from '@/modules/compagnie/tripInstances/tripInstanceTypes';
+import { onlineCompany } from '@/modules/plateforme/public/marketplaceData';
 import { resolveJourneyStopIdsFromCities } from '@/modules/compagnie/routes/stopResolution';
 import {
-  buildValidTripsFromWeeklyTrips,
+  buildValidTripsFromWeeklyTrips, publicSeats,
   getPublicScheduleDatesLocal,
   PUBLIC_RESERVATION_SCHEDULE_DAYS,
   publicScheduleLocalYmd,
@@ -42,15 +41,7 @@ import { useOnlineStatus } from '@/shared/hooks/useOnlineStatus';
 import { getSlugFromSubdomain, getPublicPathBase } from '../utils/subdomain';
 import { toast } from 'sonner';
 import { createPayment } from '@/services/paymentService';
-import { useOperationQuotaStatus } from '@/core/hooks/useOperationQuotaStatus';
-import {
-  assertAndIncrementOperationInTransaction,
-  OPERATION_QUOTA_BLOCKED_HELP,
-  OPERATION_QUOTA_BLOCKED_MESSAGE,
-  OPERATION_QUOTA_WARNING_MESSAGE,
-  loadOperationPlanSettings,
-  operationQuotaErrorMessage,
-} from '@/core/subscription/operationQuota';
+
 import { isReservationAwaitingPayment } from '../utils/onlineReservationStatus';
 import { hexToRgba } from '@/utils/color';
 import {
@@ -154,13 +145,16 @@ export default function ReservationClientPage() {
       ...routeState.tripData,
       companySlug: routeState.companyInfo?.slug ?? slug,
     });
-    if (fromState) {
+    if (fromState && fromState.companySlug === slug) {
       try { sessionStorage.setItem(bookingSelectionStorageKey(slug), JSON.stringify(fromState)); } catch { /* storage unavailable */ }
       return fromState;
     }
     try {
       const cached = parseBookingSelection(JSON.parse(sessionStorage.getItem(bookingSelectionStorageKey(slug)) || 'null'));
-      if (cached) return cached;
+      const url = selectionFromUrl(slug, new URLSearchParams(location.search));
+      if (url && cached && cached.companySlug === slug && cached.departureCity === url.departureCity &&
+          cached.arrivalCity === url.arrivalCity && cached.departureDate === url.departureDate &&
+          cached.departureTime === url.departureTime) return cached;
     } catch { /* invalid or unavailable storage */ }
     return selectionFromUrl(slug, new URLSearchParams(location.search));
   }, [routeState.tripData, routeState.companyInfo?.slug, slug, location.search]);
@@ -265,7 +259,7 @@ export default function ReservationClientPage() {
           return;
         }
 
-        const compSnap = await getDoc(doc(db, 'companies', companyId));
+        const compSnap = await getDoc(doc(db, 'publicCompanies', companyId));
         const comp = compSnap.exists() ? (compSnap.data() as any) : {};
         setCompany({
           id: companyId,
@@ -320,11 +314,15 @@ export default function ReservationClientPage() {
       return; 
     }
 
+    let stale = false;
     const load = async () => {
       setLoading(true);
+      setValidTrips([]);
+      setError('');
       try {
-        const cSnap = await getDocs(query(collection(db, 'companies'), where('slug', '==', slug)));
-        if (cSnap.empty) throw new Error('Compagnie introuvable');
+        const cSnap = await getDocs(query(collection(db, 'publicCompanies'), where('slug', '==', slug)));
+        if (stale) return;
+        if (cSnap.size !== 1 || !onlineCompany(cSnap.docs[0].data())) throw new Error('Compagnie introuvable');
         const cdoc = cSnap.docs[0]; 
         const cdata = cdoc.data() as any;
 
@@ -347,21 +345,14 @@ export default function ReservationClientPage() {
           companyId: cdoc.id,
           depNorm,
           arrNorm,
-          limitCount: 100,
         });
 
         const directTrips = validTrips.map((trip) => ({
           ...trip,
           companyId: cdoc.id,
         })) as Trip[];
-        const now = new Date();
-        const upcomingTrips = directTrips.filter((trip: any) => {
-          const tripDate = String(trip?.date ?? '');
-          const tripTime = String(trip?.time ?? '00:00');
-          const tripDt = new Date(`${tripDate}T${tripTime}`);
-          if (Number.isNaN(tripDt.getTime())) return true;
-          return tripDt.getTime() >= now.getTime();
-        });
+        if (stale) return;
+        const upcomingTrips = directTrips;
         setValidTrips(upcomingTrips);
         const strip = getPublicScheduleDatesLocal(PUBLIC_RESERVATION_SCHEDULE_DAYS);
         let selDate = strip[0] ?? '';
@@ -379,7 +370,8 @@ export default function ReservationClientPage() {
             try { sessionStorage.setItem(bookingSelectionStorageKey(slug), JSON.stringify({ ...requestedSelection, tripId: String(restoredTrip.id), price: Number(restoredTrip.price) })); } catch { /* storage unavailable */ }
           }
         } else {
-          for (const d of strip) {
+          const requestedDate = search.get("date");
+          for (const d of strip.filter(day => !requestedDate || day === requestedDate)) {
             const tr = upcomingTrips.find((trip: any) => String(trip.date) === d);
             if (tr) {
               selDate = d;
@@ -391,30 +383,16 @@ export default function ReservationClientPage() {
         setSelectedDate(selDate);
         setSelectedTripId(selTripId);
 
-        sessionStorage.setItem(`preload_${slug}_${departureQ}_${arrivalQ}`, JSON.stringify({
-          company: {
-            id: cdoc.id, 
-            name: cdata.nom || '',
-            couleurPrimaire: cdata.couleurPrimaire || '#f43f5e',
-            couleurSecondaire: cdata.couleurSecondaire || '#f97316',
-            logoUrl: cdata.logoUrl || '', 
-            code: (cdata.code || 'MT').toString().toUpperCase()
-          }, 
-          trips: directTrips,
-          agencyInfo: { 
-            nom: '', 
-            telephone: '', 
-            code: undefined 
-          }
-        }));
       } catch (e: any) {
+        if (stale) return;
         setError(e?.message || 'Erreur de chargement');
       } finally { 
-        setLoading(false); 
+        if (!stale) setLoading(false);
       }
     };
 
     load();
+    return () => { stale = true; };
   }, [slug, departureQ, arrivalQ, reservationRouteId, requestedSelection]);
 
   // Appliquer les couleurs de la compagnie au thème du navigateur (barre d'adresse, zone autour du clavier sur mobile)
@@ -495,11 +473,6 @@ export default function ReservationClientPage() {
     setError('');
     try { sessionStorage.setItem(bookingSelectionStorageKey(slug), JSON.stringify(selection)); } catch { /* storage unavailable */ }
   }, [slug]);
-  const {
-    status: operationQuota,
-    quotaReached,
-    quotaWarning,
-  } = useOperationQuotaStatus(selectedTrip?.companyId ?? routeState.companyId ?? "");
   const topPrice = selectedTrip?.price ?? (slotsForSelectedDate[0] as any)?.price ?? (validTrips[0] as any)?.price;
 
   const seatColor = (remaining: number) => {
@@ -548,11 +521,6 @@ export default function ReservationClientPage() {
       setError('Veuillez sélectionner un horaire');
       return;
     }
-    if (quotaReached) {
-      setSubmitError(OPERATION_QUOTA_BLOCKED_MESSAGE);
-      setError(OPERATION_QUOTA_BLOCKED_MESSAGE);
-      return;
-    }
     if (creating || isSubmitting) return;
 
     setCreating(true);
@@ -568,6 +536,13 @@ export default function ReservationClientPage() {
     try {
       const companyId = selectedTrip.companyId;
       let tripInstanceId = String(selectedTrip.id);
+      const latest = await buildValidTripsFromWeeklyTrips({
+        companyId, date: selectedTrip.date, depNorm: selectedTrip.departure, arrNorm: selectedTrip.arrival,
+      });
+      if (!latest.validTrips.some(trip => trip.id === selectedTrip.id && trip.agencyId === selectedTrip.agencyId &&
+          trip.price === selectedTrip.price && trip.remainingSeats >= seats)) {
+        throw new Error("Ce départ a changé ou n’est plus disponible.");
+      }
       const tiRefResolved = tripInstanceRef(companyId, tripInstanceId);
       let tiSnap = await getDoc(tiRefResolved);
       if (!tiSnap.exists()) {
@@ -579,10 +554,8 @@ export default function ReservationClientPage() {
         if (!timeNorm) {
           throw new Error('Horaire invalide.');
         }
-        const cap = Math.max(
-          1,
-          Number((selectedTrip as { seatCapacity?: number }).seatCapacity ?? selectedTrip.remainingSeats ?? 0) || 1
-        );
+        const cap = Number((selectedTrip as {seatCapacity?: number}).seatCapacity);
+        if (!Number.isSafeInteger(cap) || cap <= 0) throw new Error("Capacité indisponible.");
         const tiDoc = await getOrCreateTripInstanceForSlot(companyId, {
           agencyId: String(selectedTrip.agencyId),
           departureCity: selectedTrip.departure,
@@ -622,8 +595,9 @@ export default function ReservationClientPage() {
       ) || 'Agence';
       const agencyCode = agencyInfo.code;
 
-      const compSnap = await getDoc(doc(db, 'companies', selectedTrip.companyId));
+      const compSnap = await getDoc(doc(db, 'publicCompanies', selectedTrip.companyId));
       const comp = compSnap.exists() ? (compSnap.data() as any) : {};
+      if (!onlineCompany(comp) || comp.slug !== slug) throw new Error("Réservation indisponible.");
       function inferCompanyCode(name?: string) {
         if (!name) return '';
         const initials = name
@@ -674,7 +648,6 @@ export default function ReservationClientPage() {
       const expiresAtMs = nowMs + RESERVATION_DURATION_MS;
       const telephoneInput = passenger.phone.trim();
       const phoneNorm = normalizePhone(telephoneInput);
-      const operationPlans = await loadOperationPlanSettings();
 
       const resCol = collection(
         db,
@@ -761,31 +734,22 @@ export default function ReservationClientPage() {
         data: reservation,
       });
 
+      await releaseExpiredHolds(companyId, tripInstanceId);
       const holdMap = await fetchPendingOnlineHoldSeatsMap(companyId);
-      const holdKey = onlineHoldCompositeKey(
-        tripInstanceId,
-        selectedTrip.departure,
-        selectedTrip.arrival
-      );
+      const holdKey = tripInstanceId;
       const held = holdMap.get(holdKey) ?? 0;
-      const baseRemaining = tripInstanceRemainingFromDoc(tiSnap.data()!);
+      const baseRemaining = publicSeats(tiSnap.data()!);
       if (baseRemaining - held < seats) {
         throw new Error('Plus assez de places disponibles sur ce trajet.');
       }
-      try {
-        await runTransaction(db, async (transaction) => {
-          await assertAndIncrementOperationInTransaction(
-            transaction,
-            doc(db, 'companies', selectedTrip.companyId),
-            operationPlans
-          );
-          transaction.set(newResRef, reservation);
-          console.log("✅ RESERVATION CREATED");
-        });
-      } catch (e) {
-        console.error("❌ TRANSACTION ERROR", e);
-        throw e;
-      }
+      const holdRef = doc(collection(db, 'companies', companyId, 'publicHolds'));
+      const batch = writeBatch(db);
+      changeHoldTotal(batch, companyId, tripInstanceId, holdRef.id, seats);
+      batch.set(holdRef, { tripInstanceId, seats, expiresAt: expiresAtMs });
+      batch.set(doc(db, 'companies', companyId, 'holdLinks', holdRef.id),
+        { id: newResRef.id, agencyId: selectedTrip.agencyId });
+      batch.set(newResRef, { ...reservation, holdId: holdRef.id });
+      await batch.commit();
       const refDoc = { id: newResRef.id };
 
       // Nouveau flux Payment (pending) — en parallèle, sans supprimer le flux réservation existant
@@ -879,12 +843,6 @@ export default function ReservationClientPage() {
         },
       });
     } catch (e: any) {
-      const quotaMessage = operationQuotaErrorMessage(e);
-      if (quotaMessage) {
-        setSubmitError(quotaMessage);
-        setError(quotaMessage);
-        return;
-      }
       setSubmitError('Erreur réseau ou places indisponibles');
       setError(e?.message || 'Impossible de créer la réservation');
     } finally { 
@@ -893,7 +851,7 @@ export default function ReservationClientPage() {
       setCreating(false);
       setIsSubmitting(false);
     }
-  }, [selectedTrip, passenger, seats, creating, isSubmitting, slug, company, agencyInfo, navigate, validatePersonalInfo, pathBase, quotaReached]);
+  }, [selectedTrip, passenger, seats, creating, isSubmitting, slug, company, agencyInfo, navigate, validatePersonalInfo, pathBase]);
 
   // ---------- UI: carte trajet épurée (logo retiré, déjà présent dans le header) ----------
   const RouteCard = (titleRight?: string) => (
@@ -1262,29 +1220,6 @@ export default function ReservationClientPage() {
                   </div>
                 </div>
 
-                {(quotaWarning || quotaReached) && operationQuota && (
-                  <div className="mt-4 rounded-xl border border-orange-200 bg-orange-50 p-4 text-sm text-orange-900">
-                    <div className="font-bold whitespace-pre-line">
-                      {quotaReached ? OPERATION_QUOTA_BLOCKED_MESSAGE : OPERATION_QUOTA_WARNING_MESSAGE}
-                    </div>
-                    <div className="mt-1 text-orange-800">
-                      {operationQuota.currentMonthOperations.toLocaleString('fr-FR')} /{' '}
-                      {operationQuota.includedOperations.toLocaleString('fr-FR')} opérations utilisées
-                    </div>
-                    {quotaReached && (
-                      <div className="mt-1 text-xs font-medium text-orange-700">
-                        {OPERATION_QUOTA_BLOCKED_HELP}
-                      </div>
-                    )}
-                    <a
-                      href={`/compagnie/${selectedTrip.companyId}/parametres/plan`}
-                      className="mt-3 inline-flex rounded-lg bg-orange-600 px-3 py-2 text-xs font-semibold text-white hover:bg-orange-700"
-                    >
-                      Passer en Premium
-                    </a>
-                  </div>
-                )}
-
                 {isSubmitting && (
                   <div className="mt-4 p-3 rounded-xl bg-blue-50 border border-blue-100 text-blue-800 text-sm">
                     ⏳ Creation de votre reservation en cours...
@@ -1296,14 +1231,13 @@ export default function ReservationClientPage() {
                 {submitError && (
                   <div className="mt-4 p-3 rounded-xl bg-red-50 border border-red-100 text-red-800 text-sm">
                     <div className="font-semibold whitespace-pre-line">{submitError}</div>
-                    {quotaReached && <div className="mt-1 text-xs">{OPERATION_QUOTA_BLOCKED_HELP}</div>}
                   </div>
                 )}
 
                 <button
                   type="button"
                   onClick={createReservationDraft}
-                  disabled={creating || isSubmitting || quotaReached}
+                  disabled={creating || isSubmitting}
                   className="mt-4 w-full h-12 rounded-xl font-semibold shadow-md disabled:opacity-60 transition hover:opacity-95 active:scale-[0.99] flex items-center justify-center gap-2 text-white"
                   style={{
                     background: `linear-gradient(135deg, ${theme.secondary}, ${theme.primary})`,

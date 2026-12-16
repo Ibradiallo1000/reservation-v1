@@ -1080,6 +1080,26 @@ const ReservationsEnLigne: React.FC = () => {
   }, [allReservations, verificationReservations, filterPeriod, filterAgencyId]);
 
   /* ================= ACTIONS ================= */
+  const resumeAccounting = async (reservation: DigitalReservationRow) => {
+    if (!user?.companyId || !user.uid || processingId) return;
+    setProcessingId(reservation.id);
+    try {
+      const payment = await getPaymentByReservationId(user.companyId, reservation.id);
+      if (payment?.status !== "validated" || payment.agencyId !== reservation.agencyId ||
+          payment.reservationId !== reservation.id || payment.validatedBy !== user.uid) {
+        throw new Error("Paiement à rapprocher par son opérateur.");
+      }
+      await validatePendingOnlinePaymentAndSyncReservation(payment, user.companyId, {
+        uid: user.uid, role: "operator_digital",
+      });
+      toast.success("Écritures comptables vérifiées");
+    } catch (error) {
+      toast.error("Reprise impossible", { description: error instanceof Error ? error.message : "Vérifiez les écritures." });
+    } finally {
+      setProcessingId(null);
+    }
+  };
+
   const handleValidate = async (reservation: DigitalReservationRow) => {
     if (!user?.companyId || !reservation.agencyId || !reservation.id) {
       toast.error('Erreur', { description: 'Informations manquantes' });
@@ -1188,7 +1208,7 @@ const ReservationsEnLigne: React.FC = () => {
         id: reservation.id,
         agencyId: reservation.agencyId,
         companyId: reservation.companyId ?? user.companyId,
-        raw,
+        raw: { ...raw, validatedBy: user.uid },
         statusOverride: 'confirme',
         companySlugFallback: reservation.companySlug || data?.companySlug || (company as { slug?: string })?.slug,
       });
@@ -2100,7 +2120,7 @@ const ReservationsEnLigne: React.FC = () => {
             <div className="min-w-0">
               <h1 className="text-base sm:text-xl font-bold truncate">Réservations en ligne</h1>
               <p className="text-xs text-gray-500 dark:text-gray-300 truncate">
-                {waitingCount} preuve{waitingCount > 1 ? "s" : ""} à vérifier
+                {waitingCount} réservation{waitingCount > 1 ? "s" : ""} à traiter
               </p>
             </div>
             <button
@@ -2730,6 +2750,12 @@ const ReservationsEnLigne: React.FC = () => {
                               >
                                 Détails
                               </Button>
+                              {reservation.validatedBy === user?.uid && (
+                                <Button variant="secondary" size="sm" className="col-span-3"
+                                  disabled={!!processingId} onClick={() => resumeAccounting(reservation)}>
+                                  Vérifier et reprendre la comptabilité
+                                </Button>
+                              )}
                             </>
                           ) : reservation.reservation.status === "refuse" ? (
                             <Button

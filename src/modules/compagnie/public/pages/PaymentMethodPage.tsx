@@ -271,7 +271,7 @@ export default function PaymentMethodPage({ slug: slugProp }: PaymentMethodPageP
 
       setDebugStep('reading company');
       console.log('[STEP] reading company', cid);
-      const compSnap = await getDoc(doc(db, 'companies', cid));
+      const compSnap = await getDoc(doc(db, 'publicCompanies', cid));
 
       if (compSnap.exists()) {
         const c = compSnap.data() as Record<string, unknown>;

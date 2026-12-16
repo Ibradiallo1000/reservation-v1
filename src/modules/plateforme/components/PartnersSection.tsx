@@ -22,7 +22,7 @@ const PartnersSection: React.FC = () => {
     (async () => {
       try {
         const q = query(
-          collection(db, "companies"),
+          collection(db, "publicCompanies"),
           where("publicPageEnabled", "==", true),
           where("status", "==", "actif"),
           limit(24)

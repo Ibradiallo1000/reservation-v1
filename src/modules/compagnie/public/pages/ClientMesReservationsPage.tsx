@@ -125,7 +125,7 @@ const ClientMesReservationsPage: React.FC = () => {
       if (!slug) return;
       try {
         const c = await getDocs(
-          query(collection(db, "companies"), where("slug", "==", slug))
+          query(collection(db, "publicCompanies"), where("slug", "==", slug))
         );
         if (!c.empty) {
           const d = c.docs[0].data() as any;
@@ -212,7 +212,7 @@ const ClientMesReservationsPage: React.FC = () => {
 
       if (slug) {
         const companies = await getDocs(
-          query(collection(db, "companies"), where("slug", "==", slug))
+          query(collection(db, "publicCompanies"), where("slug", "==", slug))
         );
         if (companies.empty) {
           setError("Compagnie introuvable.");
@@ -228,7 +228,7 @@ const ClientMesReservationsPage: React.FC = () => {
           results = results.concat(await fetchForCompanyId(cdoc.id, d, phoneN));
         }
       } else {
-        const companies = await getDocs(collection(db, "companies"));
+        const companies = await getDocs(collection(db, "publicCompanies"));
         for (const c of companies.docs) {
           results = results.concat(await fetchForCompanyId(c.id, c.data(), phoneN));
         }

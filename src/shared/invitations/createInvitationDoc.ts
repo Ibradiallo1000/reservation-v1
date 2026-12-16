@@ -14,6 +14,7 @@ import {
   getDocs,
   query,
   serverTimestamp,
+  Timestamp,
   setDoc,
   where,
 } from "firebase/firestore";
@@ -44,6 +45,7 @@ export interface CreateInvitationInput {
   fullName?: string;
   phone?: string;
   createdBy?: string;
+  activateTrial?: boolean;
 }
 
 export interface CreateInvitationResult {
@@ -84,6 +86,8 @@ export async function createInvitationDoc(
 
   const duplicate = pendingSnap.docs.find((d) => {
     const data = d.data();
+    const deadline = data.createdAt?.toMillis?.() + 7 * 86400000;
+    if (deadline <= Date.now() || data.expiresAt?.toMillis?.() <= Date.now()) return false;
     return (
       (data.companyId ?? "") === normCompany &&
       (data.agencyId ?? "") === normAgency
@@ -106,6 +110,9 @@ export async function createInvitationDoc(
     status: "pending",
     token,
     createdAt: serverTimestamp(),
+    ...(input.activateTrial ? { activateTrial: true } : {}),
+    expiresAt: Timestamp.fromMillis(Date.now() + 7 * 86400000),
+    ...(["company_ceo", "admin_compagnie"].includes(input.role) ? { platformIssued: true } : {}),
     createdBy: input.createdBy || "admin",
   };
 

@@ -3,6 +3,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { db } from "@/firebaseConfig";
+import { updatePublishedCompany } from "@/shared/publicCompany";
 import {
   collection,
   doc,
@@ -10,7 +11,6 @@ import {
   orderBy,
   query,
   serverTimestamp,
-  updateDoc,
 } from "firebase/firestore";
 import { Button } from "@/shared/ui/button";
 import { CheckCircle2 } from "lucide-react";
@@ -152,7 +152,7 @@ export default function AdminCompanyPlan() {
 
     setSaving(true);
     try {
-      await updateDoc(doc(db, "companies", companyId), {
+      await updatePublishedCompany(doc(db, "companies", companyId), {
         planId: chosenPlanId,
         plan: p.name,
         // All features always enabled

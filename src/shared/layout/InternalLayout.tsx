@@ -10,6 +10,8 @@ import {
 import { LogOut, Menu, User, PanelLeftClose, PanelLeftOpen, ChevronDown, ChevronRight, Sun, Moon } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { companyNavigationStyle } from "@/shared/theme/companyNavigation";
+import "@/shared/theme/companyNavigation.css";
 import { DESIGN } from "@/app/design-system";
 import { buildAgencyChromeStyleVars } from "@/shared/theme/agencySurfaceGradients";
 import { Sheet } from "@/ui";
@@ -87,6 +89,7 @@ export interface InternalLayoutProps {
   binaryThemeToggle?: boolean;
   /** Use the unified sidebar/mobile-bottom shell even with four destinations or fewer. */
   forceSidebar?: boolean;
+  companyNavigation?: boolean;
 }
 
 /* ================================================================
@@ -133,6 +136,7 @@ const InternalLayout: React.FC<InternalLayoutProps> = ({
   themeStorageKey,
   binaryThemeToggle = false,
   forceSidebar = false,
+  companyNavigation,
 }) => {
   const primary = primaryColor || DESIGN.defaultTheme.primary;
   const secondary = secondaryColor || primary;
@@ -144,6 +148,7 @@ const InternalLayout: React.FC<InternalLayoutProps> = ({
 
   return useSidebar ? (
     <SidebarLayout
+      companyNavigation={companyNavigation}
       sections={sections}
       role={roleLabel}
       displayName={displayName}
@@ -200,6 +205,7 @@ const InternalLayout: React.FC<InternalLayoutProps> = ({
    SHARED PROPS TYPE
    ================================================================ */
 interface LayoutVariantProps {
+  companyNavigation?: boolean;
   sections: NavSection[];
   role: string;
   displayName: string;
@@ -312,6 +318,7 @@ function useTheme(storageKey = THEME_STORAGE_KEY, binaryToggle = false) {
 }
 
 const SidebarLayout: React.FC<LayoutVariantProps> = ({
+  companyNavigation,
   sections,
   role,
   displayName,
@@ -383,6 +390,11 @@ const SidebarLayout: React.FC<LayoutVariantProps> = ({
     });
   };
 
+  const navigationProps = useMemo(() => companyNavigation ? {
+    "data-company-nav": "",
+    style: companyNavigationStyle(primary, secondary) as React.CSSProperties,
+  } : {}, [companyNavigation, primary, secondary]);
+
   const sidebarContent = (
     <div className="flex-1 flex flex-col">
       {/* Brand */}
@@ -426,7 +438,7 @@ const SidebarLayout: React.FC<LayoutVariantProps> = ({
       </div>
 
       {/* Navigation */}
-      <nav className="flex-1 overflow-y-auto overflow-x-hidden px-2 pt-3 pb-24">
+      <nav {...navigationProps} className="flex-1 overflow-y-auto overflow-x-hidden px-2 pt-3 pb-24">
         {sections.map(({ label, icon: Icon, path, badge, end, children: childItems }) => {
           const hasChildren = childItems && childItems.length > 0;
           const isExpanded = expandedKeys.has(path);
@@ -672,7 +684,7 @@ const SidebarLayout: React.FC<LayoutVariantProps> = ({
         title={`Navigation — ${brandName}`}
         description={role}
       >
-        <nav aria-label="Navigation mobile" className="grid gap-2">
+        <nav {...navigationProps} aria-label="Navigation mobile" className="grid gap-2">
           {sections.map((section) => {
             const Icon = section.icon;
             const active = isNavPathActive(pathname, section);
@@ -700,7 +712,7 @@ const SidebarLayout: React.FC<LayoutVariantProps> = ({
       </Sheet>
 
       {mobileNavigation.primary.length > 0 && (
-        <nav aria-label="Navigation principale mobile" className="fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white/95 px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-2 shadow-[0_-8px_24px_rgba(15,23,42,0.08)] backdrop-blur dark:border-slate-800 dark:bg-slate-950/95 lg:hidden">
+        <nav {...navigationProps} aria-label="Navigation principale mobile" className="fixed inset-x-0 bottom-0 z-30 border-t border-slate-200 bg-white/95 px-2 pb-[max(0.5rem,env(safe-area-inset-bottom))] pt-2 shadow-[0_-8px_24px_rgba(15,23,42,0.08)] backdrop-blur dark:border-slate-800 dark:bg-slate-950/95 lg:hidden">
           <div className={cn("mx-auto grid max-w-md gap-1", mobileNavigation.secondary.length > 0 ? "grid-cols-5" : "grid-cols-4")}>
             {mobileNavigation.primary.map(({ id, label, icon: Icon, to, match, badge, end }) => {
               const active = isNavigationItemActive(pathname, { to, match, end });

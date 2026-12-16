@@ -19,7 +19,7 @@ import useCompanyTheme from "@/shared/hooks/useCompanyTheme";
 import { useOnlineStatus } from "@/shared/hooks/useOnlineStatus";
 import { Company, Agence, TripSuggestion } from "@/types/companyTypes";
 import NotFoundScreen from "@/shared/ui/NotFoundScreen";
-import { getCompanyFromCache } from "@/utils/companyCache";
+import { buildValidTripsFromWeeklyTrips } from "../../tripInstances/publicValidTripsService";
 import "@/modules/compagnie/public/public-company-premium.css";
 
 interface PublicCompanyPageProps {
@@ -29,37 +29,6 @@ interface PublicCompanyPageProps {
   /** Sous-domaine : "" (lien = /booking). Sinon slug (lien = /slug/booking). */
   pathBase?: string;
   isMobile?: boolean;
-}
-
-const SUGGESTIONS_CACHE_PREFIX = "public-company-suggestions:v2:";
-const suggestionsMemoryCache = new Map<string, TripSuggestion[]>();
-
-function readSuggestionsCache(companyId: string): TripSuggestion[] | null {
-  const memoryValue = suggestionsMemoryCache.get(companyId);
-  if (memoryValue && memoryValue.length > 0) return memoryValue;
-
-  try {
-    const raw = sessionStorage.getItem(`${SUGGESTIONS_CACHE_PREFIX}${companyId}`);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return null;
-    return parsed.slice(0, 100) as TripSuggestion[];
-  } catch {
-    return null;
-  }
-}
-
-function writeSuggestionsCache(companyId: string, trips: TripSuggestion[]) {
-  const safeTrips = trips.slice(0, 100);
-  suggestionsMemoryCache.set(companyId, safeTrips);
-  try {
-    sessionStorage.setItem(
-      `${SUGGESTIONS_CACHE_PREFIX}${companyId}`,
-      JSON.stringify(safeTrips)
-    );
-  } catch {
-    // ignore storage quota/private mode issues
-  }
 }
 
 const PublicCompanyPage: React.FC<PublicCompanyPageProps> = ({
@@ -73,11 +42,8 @@ const PublicCompanyPage: React.FC<PublicCompanyPageProps> = ({
   const { t } = useTranslation();
   const isOnline = useOnlineStatus();
 
-  const cached = getCompanyFromCache(slug);
-  const [company, setCompany] = useState<Company | undefined>(
-    propCompany || cached
-  );
-
+  const [loaded, setCompany] = useState<Company>();
+  const company = propCompany ?? (loaded?.slug === slug ? loaded : undefined);
   const { colors, config } = useCompanyTheme(company);
 
   const [agences, setAgences] = useState<Agence[]>([]);
@@ -118,14 +84,14 @@ const PublicCompanyPage: React.FC<PublicCompanyPageProps> = ({
     (async () => {
       try {
         const q = query(
-          collection(db, "companies"),
+          collection(db, "publicCompanies"),
           where("slug", "==", slug),
-          limit(1)
+          limit(2)
         );
 
         const snap = await getDocs(q);
 
-        if (!snap.empty) {
+        if (snap.size === 1) {
           setCompany({
             id: snap.docs[0].id,
             ...(snap.docs[0].data() as any),
@@ -146,13 +112,9 @@ const PublicCompanyPage: React.FC<PublicCompanyPageProps> = ({
     if (!company?.id) return;
     let cancelled = false;
     const companyId = company.id;
-    const cachedSuggestions = readSuggestionsCache(companyId);
-    if (cachedSuggestions && cachedSuggestions.length > 0) {
-      setSuggestedTrips(cachedSuggestions);
-    }
-
+    setSuggestedTrips([]);
     const fetchAgencesAndSuggestions = async () => {
-      setSuggestionsLoading(!(cachedSuggestions && cachedSuggestions.length > 0));
+      setSuggestionsLoading(true);
       try {
         const agencesSnap = await getDocs(
           collection(db, "companies", companyId, "agences")
@@ -170,62 +132,21 @@ const PublicCompanyPage: React.FC<PublicCompanyPageProps> = ({
           return;
         }
 
-        const weeklySnapshots = await Promise.all(
-          agencesSnap.docs.map((ag) =>
-            getDocs(
-              collection(
-                db,
-                "companies",
-                companyId,
-                "agences",
-                ag.id,
-                "weeklyTrips"
-              )
-            )
-          )
-        );
+        if (company.onlineBookingEnabled !== true) return;
+        const { validTrips } = await buildValidTripsFromWeeklyTrips({companyId});
         if (cancelled) return;
-
-        const uniqueMap = new Map<string, TripSuggestion>();
-        for (const weekly of weeklySnapshots) {
-          for (const d of weekly.docs) {
-            const trip: any = d.data();
-            if (trip.active === false || trip.isActive === false || trip.disabled === true) continue;
-            const departure = String(trip.departureCity || trip.departure || trip.depart || "").trim();
-            const arrival = String(trip.arrivalCity || trip.arrival || trip.arrivee || "").trim();
-            const price = trip.price ?? trip.prix ?? 0;
-
-            if (!departure || !arrival) continue;
-
-            const normalizedDeparture = departure.toLocaleLowerCase("fr");
-            const normalizedArrival = arrival.toLocaleLowerCase("fr");
-            const key = [normalizedDeparture, normalizedArrival].sort().join("_");
-            const existing = uniqueMap.get(key);
-
-            if (!existing) {
-              uniqueMap.set(key, { departure, arrival, price, bidirectional: false });
-            } else {
-              const reverseDirection =
-                existing.departure.toLocaleLowerCase("fr") === normalizedArrival &&
-                existing.arrival.toLocaleLowerCase("fr") === normalizedDeparture;
-              const existingPrice = existing.price ?? Number.POSITIVE_INFINITY;
-              uniqueMap.set(key, {
-                ...(price < existingPrice ? { departure, arrival, price } : existing),
-                bidirectional: existing.bidirectional || reverseDirection,
-              });
-            }
+        const routes = new Map<string, TripSuggestion>();
+        for (const {departure, arrival, price} of validTrips) {
+          const key = JSON.stringify([departure, arrival]);
+          if (price < (routes.get(key)?.price ?? Infinity)) {
+            routes.set(key, {departure, arrival, price, bidirectional:false});
           }
         }
-
-        const trips = Array.from(uniqueMap.values()).slice(0, 100);
-        setSuggestedTrips(trips);
-        writeSuggestionsCache(companyId, trips);
+        setSuggestedTrips([...routes.values()]);
       } catch (e) {
         console.warn("Suggestions/agences error:", e);
         if (!cancelled) {
-          if (!(cachedSuggestions && cachedSuggestions.length > 0)) {
-            setSuggestedTrips([]);
-          }
+          setSuggestedTrips([]);
           setAgences([]);
         }
       } finally {
@@ -237,12 +158,12 @@ const PublicCompanyPage: React.FC<PublicCompanyPageProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [company?.id]);
+  }, [company?.id, company?.onlineBookingEnabled]);
 
   /* ================= SECURITE ================= */
 
-  const allowPublic = !!company?.publicPageEnabled;
-  const allowOnline = allowPublic && !!company?.onlineBookingEnabled;
+  const allowPublic = company?.publicPageEnabled === true && company.status === "actif";
+  const allowOnline = allowPublic && company?.onlineBookingEnabled === true;
 
   if (error === "notFound") {
     return <NotFoundScreen primaryColor={colors.primary || "#FF6600"} />;

@@ -66,6 +66,7 @@ export function selectionFromUrl(slug: string, search: URLSearchParams): PublicB
 
 export function findSelectedTrip<T extends TripCandidate>(trips: T[], selection: PublicBookingSelection): T | null {
   const routeMatches = (trip: T) =>
+    (!selection.agencyId || textValue(trip.agencyId) === selection.agencyId) &&
     normalizedCity(trip.departure) === normalizedCity(selection.departureCity) &&
     normalizedCity(trip.arrival) === normalizedCity(selection.arrivalCity) &&
     textValue(trip.date) === selection.departureDate &&
@@ -73,13 +74,14 @@ export function findSelectedTrip<T extends TripCandidate>(trips: T[], selection:
   const exactId = selection.instanceId || selection.tripId;
   if (exactId) {
     const exact = trips.find((trip) => textValue(trip.id) === exactId && routeMatches(trip));
-    if (exact) return exact;
+    return exact ?? null;
   }
   if (selection.templateId) {
     const template = trips.find((trip) => textValue(trip.weeklyTripId) === selection.templateId && routeMatches(trip));
     if (template) return template;
   }
-  return trips.find((trip) => routeMatches(trip) && (!selection.agencyId || textValue(trip.agencyId) === selection.agencyId)) ?? null;
+  const matches = trips.filter(routeMatches);
+  return matches.length === 1 ? matches[0] : null;
 }
 
 export function selectionPriceChanged(selection: PublicBookingSelection, trip: TripCandidate) {

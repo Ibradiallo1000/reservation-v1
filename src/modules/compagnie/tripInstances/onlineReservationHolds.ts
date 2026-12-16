@@ -1,76 +1,43 @@
-/**
- * Holds « en ligne » : places comptées pour l’affichage sans décrémenter tripInstance
- * tant que seatHoldOnly + expiresAt valide.
- */
-
-import { collectionGroup, getDocs, limit, query, where } from "firebase/firestore";
+import { doc, increment, serverTimestamp, writeBatch, type DocumentReference, type DocumentData, type SetOptions, getDocFromServer, collection, getDocsFromServer, query, where } from "firebase/firestore";
 import { db } from "@/firebaseConfig";
 
-function normCity(s: string): string {
-  return String(s ?? "")
-    .trim()
-    .toLowerCase()
-    .normalize("NFD")
-    .replace(/[\u0300-\u036f]/g, "");
-}
-
-/** Clé stable pour agréger les sièges retenus (instance + segment client). */
-export function onlineHoldCompositeKey(
-  tripInstanceId: string,
-  depart: string,
-  arrivee: string
-): string {
-  return `${String(tripInstanceId).trim()}|${normCity(depart)}|${normCity(arrivee)}`;
-}
-
-/**
- * Somme des seatsGo des réservations en ligne en attente de paiement (hold uniquement),
- * par clé tripInstance|départ|arrivée. Ignoré si expiré ou sans seatHoldOnly.
- *
- * Sur la billetterie publique (non connecté), le collectionGroup `reservations` est refusé
- * par les règles Firestore : on renvoie une map vide — l’affichage des places reste correct
- * côté tripInstance ; seuls les holds ne sont pas soustraits (léger écart jusqu’à expiration).
- */
+// Only the opaque hold, trip instance, quantity and deadline are public.
+// Reading from the server avoids advertising seats from an obsolete offline cache.
 export async function fetchPendingOnlineHoldSeatsMap(companyId: string): Promise<Map<string, number>> {
   const map = new Map<string, number>();
-  const nowMs = Date.now();
-  const q = query(
-    collectionGroup(db, "reservations"),
-    where("companyId", "==", companyId),
-    where("status", "==", "en_attente"),
-    where("canal", "==", "en_ligne"),
-    where("seatHoldOnly", "==", true),
-    where("expiresAt", ">", nowMs),
-    limit(50)
-  );
-  let snap;
-  try {
-    snap = await getDocs(q);
-  } catch (e: unknown) {
-    const err = e as { code?: string; message?: string };
-    const denied =
-      err?.code === "permission-denied" ||
-      String(err?.message ?? "").toLowerCase().includes("permission");
-    if (denied) {
-      if (import.meta.env?.DEV) {
-        console.warn(
-          "[onlineReservationHolds] Lecture collectionGroup reservations refusée (souvent visiteur anonyme). Holds non appliqués à l’affichage."
-        );
-      }
-      return map;
-    }
-    throw e;
+  const snap = await getDocsFromServer(query(collection(db, "companies", companyId, "publicHolds"),
+    where("expiresAt", ">", Date.now())));
+  for (const row of snap.docs) {
+    const { tripInstanceId, seats } = row.data();
+    map.set(tripInstanceId, (map.get(tripInstanceId) ?? 0) + seats);
   }
-  snap.forEach((d) => {
-    const data = d.data() as Record<string, unknown>;
-    const tid = String(data.tripInstanceId ?? "");
-    if (!tid) return;
-    const dep = String(data.depart ?? "");
-    const arr = String(data.arrivee ?? "");
-    const seats = Math.max(0, Number(data.seatsGo) || 0);
-    if (seats <= 0) return;
-    const key = onlineHoldCompositeKey(tid, dep, arr);
-    map.set(key, (map.get(key) || 0) + seats);
-  });
   return map;
+}
+
+export function changeHoldTotal(writer: {
+  set(ref: DocumentReference, data: DocumentData, options: SetOptions): unknown;
+}, companyId: string,
+  tripId: string, key: string, delta: number) {
+  if (!Number.isSafeInteger(delta) || delta === 0) throw new Error("Retenue invalide.");
+  writer.set(doc(db, "companies", companyId, "holdTotals", tripId),
+    { seats: increment(delta), lastHold: key, updatedAt: serverTimestamp() }, { merge: true });
+}
+
+// No scheduler required. Only release expired holds for the selected departure.
+// If another browser wins, re-read the exact hold before ignoring a conflict.
+export async function releaseExpiredHolds(companyId: string, tripId: string) {
+  const rows = await getDocsFromServer(query(collection(db, "companies", companyId, "publicHolds"),
+    where("tripInstanceId", "==", tripId)));
+  for (const row of rows.docs) {
+    const { expiresAt, seats } = row.data();
+    if (expiresAt > Date.now()) continue;
+    const batch = writeBatch(db);
+    changeHoldTotal(batch, companyId, tripId, row.id, -seats);
+    batch.delete(row.ref);
+    try {
+      await batch.commit();
+    } catch (error) {
+      if ((await getDocFromServer(row.ref)).exists()) throw error;
+    }
+  }
 }

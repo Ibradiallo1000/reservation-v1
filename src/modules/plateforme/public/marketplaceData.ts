@@ -12,6 +12,7 @@ export type PublicPartnerCompany = {
   slug: string;
   logoUrl?: string;
   description?: string;
+  currency?: string;
   tripCount: number;
   country?: string;
   companyId: string;
@@ -74,6 +75,10 @@ export function derivePopularRoutes(trips: PublicTripRecord[], max = 8): Popular
     .slice(0, max);
 }
 
+export function onlineCompany(data: Record<string, unknown>) {
+  return data.status === "actif" && data.publicPageEnabled === true && data.onlineBookingEnabled === true;
+}
+
 export function filterPublicCompanies(
   raw: Array<Record<string, unknown>>,
   trips: PublicTripRecord[],
@@ -85,14 +90,14 @@ export function filterPublicCompanies(
     const id = normalizePublicLabel(company.id);
     const name = normalizePublicLabel(company.nom ?? company.name);
     const slug = normalizePublicLabel(company.slug);
-    const active = normalizeSearchToken(String(company.status ?? "")) === "actif";
-    if (!id || !name || !slug || company.publicPageEnabled !== true || !active) return [];
+    if (!id || !name || !slug || !onlineCompany(company)) return [];
     const country = normalizePublicLabel(company.countryName ?? company.country ?? company.pays);
     const countryCode = resolveCompanyCountryCode(company);
     return [{
       companyId: id,
       name,
       slug,
+      currency: normalizePublicLabel(company.devise ?? company.currency) || undefined,
       logoUrl: normalizePublicLabel(company.logoUrl) || undefined,
       description: normalizePublicLabel(company.descriptionCourte ?? company.description) || undefined,
       tripCount: counts.get(id) ?? 0,
@@ -119,20 +124,14 @@ export function filterMarketplaceByCountry(
   };
 }
 
-export type SearchValidation = Partial<Record<"departure" | "arrival" | "date", string>>;
+export type SearchValidation = Partial<Record<"departure" | "arrival", string>>;
 
-export function validateMarketplaceSearch(departure: string, arrival: string, date: string, today: string, cities?: string[]): SearchValidation {
+export function validateMarketplaceSearch(departure: string, arrival: string, cities?: string[]): SearchValidation {
   const errors: SearchValidation = {};
   if (!normalizePublicLabel(departure)) errors.departure = "Sélectionnez une ville de départ.";
   else if (cities && !isKnownPublicCity(departure, cities)) errors.departure = "Sélectionnez une ville dans la liste.";
   if (!normalizePublicLabel(arrival)) errors.arrival = "Sélectionnez une ville d’arrivée.";
   else if (cities && !isKnownPublicCity(arrival, cities)) errors.arrival = "Sélectionnez une ville dans la liste.";
   if (departure && arrival && normalizeSearchToken(departure) === normalizeSearchToken(arrival)) errors.arrival = "Le départ et l’arrivée doivent être différents.";
-  if (!date) errors.date = "Sélectionnez une date de voyage.";
-  else {
-    const parsed = new Date(`${date}T00:00:00Z`);
-    const validDate = /^\d{4}-\d{2}-\d{2}$/.test(date) && !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === date;
-    if (!validDate || date < today) errors.date = "Sélectionnez une date valide, aujourd’hui ou plus tard.";
-  }
   return errors;
 }

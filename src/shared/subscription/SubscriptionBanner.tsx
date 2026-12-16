@@ -29,7 +29,7 @@ const SubscriptionBanner: React.FC<SubscriptionBannerProps> = ({
   const status = subscriptionStatus ?? "active";
 
   const trialDaysLeft = useMemo(() => {
-    if (status !== "trial" || !trialEndsAt) return null;
+    if (status !== "trial" || !trialEndsAt || !Number.isFinite(trialEndsAt.getTime())) return null;
     const now = new Date();
     const diff = trialEndsAt.getTime() - now.getTime();
     if (diff <= 0) return 0;
@@ -51,7 +51,11 @@ const SubscriptionBanner: React.FC<SubscriptionBannerProps> = ({
                 : <>il reste <strong>{trialDaysLeft} jour{trialDaysLeft > 1 ? "s" : ""}</strong></>
               }</>
             )}
-            . Effectuez un paiement pour maintenir l'accès complet.
+            {trialDaysLeft === null
+              ? ". Contactez Teliya pour confirmer la date de fin de votre essai."
+              : trialDaysLeft === 0
+                ? ". Contactez Teliya pour poursuivre votre abonnement."
+                : ". Aucun paiement d’abonnement n’est requis pendant votre essai gratuit."}
           </p>
         </div>
       </div>

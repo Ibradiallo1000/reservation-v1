@@ -68,3 +68,22 @@ export function buildRevenueSummary(
     feePercent: digitalFeePercent,
   };
 }
+
+/** Indicative fee for a reconciled sale, never a debit or proof of collection. */
+export function confirmedDigitalFee(
+  payment: { channel: string; status: string; amount: number },
+  reservation: { confirmed: boolean; paid: boolean; amount: number },
+  contract: { versionId?: string; snapshot?: { digitalFeePercent: number; features: {onlineBooking:boolean} } } | undefined,
+) {
+  const rate = contract?.snapshot?.digitalFeePercent;
+  if (!contract?.versionId || !contract.snapshot?.features?.onlineBooking ||
+      payment.channel !== "online" || payment.status !== "validated" ||
+      !reservation.confirmed || !reservation.paid || !(payment.amount > 0) ||
+      payment.amount !== reservation.amount || typeof rate !== "number" ||
+      !Number.isFinite(rate) || rate < 0 || rate > 100) return null;
+  return {
+    planVersionId: contract.versionId,
+    digitalFeePercent: rate,
+    digitalFeeAmount: calculateDigitalFee(payment.amount, rate),
+  };
+}

@@ -30,3 +30,18 @@ describe("operation quota status", () => {
     expect(status.canPerform).toBe(true);
   });
 });
+
+describe("Conditions du catalogue versionné", () => {
+  const usage = {currentMonth:currentBillingMonth(),currentMonthOperations:12000};
+  const subscription = {versionId:"v1",status:"active",snapshot:{priceMonthly:100000,includedOperations:null,overage:null}};
+  it("ne réapplique pas le plafond historique à une offre illimitée",()=>{
+    const status=getOperationQuotaStatus({...usage,subscription});
+    expect(status.canPerform).toBe(true);
+    expect(status.isNearLimit).toBe(false);
+  });
+  it("maintient le plafond explicite et bloque un essai non activé",()=>{
+    const capped={...subscription,snapshot:{...subscription.snapshot,includedOperations:12000,overage:0}};
+    expect(getOperationQuotaStatus({...usage,subscription:capped}).canPerform).toBe(false);
+    expect(getOperationQuotaStatus({...usage,subscription:{...subscription,status:"pending_activation"}}).canPerform).toBe(false);
+  });
+});

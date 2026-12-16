@@ -6,6 +6,13 @@ const criteria = { from: "Bamako", to: "Ségou", date: "2026-07-20" };
 const base = { id: "w1_2026-07-20_08-00", weeklyTripId: "w1", date: criteria.date, time: "08:00", departure: "Bamako", arrival: "Segou", price: 5000, remainingSeats: 12, agencyId: "agency-private" };
 
 describe("company departure criteria", () => {
+  it("keeps every available date until the traveler chooses a departure", () => {
+    const search = { from: criteria.from, to: criteria.to };
+    expect(validateCompanyDepartureCriteria(search,"2026-07-18")).toEqual({});
+    const trips = [{ ...base, id:"later", date:"2026-07-21", time:"06:00" },base];
+    const rows = selectCompanyDepartures(trips,search);
+    expect(sortCompanyDepartures(rows,"time").map(r=>r.date)).toEqual(["2026-07-20","2026-07-21"]);
+  });
   it("validates required values, distinct cities and date", () => {
     expect(validateCompanyDepartureCriteria({ from: "", to: "", date: "" }, "2026-07-18")).toHaveProperty("from");
     expect(validateCompanyDepartureCriteria({ from: "Ségou", to: "segou", date: criteria.date }, "2026-07-18")).toHaveProperty("to");

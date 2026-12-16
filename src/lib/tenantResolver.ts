@@ -122,7 +122,7 @@ async function resolveBySlug(slug: string): Promise<TenantResolution | null> {
   const cached = memoryCache.get(key);
   if (cached) return cached;
 
-  const companiesRef = collection(db, "companies");
+  const companiesRef = collection(db, "publicCompanies");
   const bySlugQ = query(companiesRef, where("slug", "==", slug.trim()));
   const bySlugSnap = await getDocs(bySlugQ);
 
@@ -134,7 +134,7 @@ async function resolveBySlug(slug: string): Promise<TenantResolution | null> {
     companyId = docSnap.id;
     raw = docSnap.data() as Record<string, unknown>;
   } else {
-    const byIdSnap = await getDoc(doc(db, "companies", slug.trim()));
+    const byIdSnap = await getDoc(doc(db, "publicCompanies", slug.trim()));
     if (byIdSnap.exists()) {
       companyId = byIdSnap.id;
       raw = byIdSnap.data() as Record<string, unknown>;
@@ -160,7 +160,7 @@ async function resolveByCustomDomain(hostname: string): Promise<TenantResolution
   const cached = memoryCache.get(key);
   if (cached) return cached;
 
-  const companiesRef = collection(db, "companies");
+  const companiesRef = collection(db, "publicCompanies");
   const q = query(companiesRef, where("customDomain", "==", normalized));
   const snap = await getDocs(q);
   if (snap.empty) return null;

@@ -1,9 +1,10 @@
+import { updatePublishedCompany } from "@/shared/publicCompany";
 // =============================================
 // src/pages/ParametresReseauxPage.tsx
 // =============================================
 
 import React, { useEffect, useState } from "react";
-import { doc, getDoc, setDoc } from "firebase/firestore";
+import { doc, getDoc } from "firebase/firestore";
 import { db } from "@/firebaseConfig";
 import { useAuth } from "@/contexts/AuthContext";
 import { useParams } from "react-router-dom";
@@ -96,7 +97,7 @@ const ParametresReseauxPage: React.FC<Props> = ({ companyId }) => {
     try {
       const ref = doc(db, "companies", effectiveCompanyId);
 
-      await setDoc(
+      await updatePublishedCompany(
         ref,
         {
           socialMedia,
@@ -104,7 +105,7 @@ const ParametresReseauxPage: React.FC<Props> = ({ companyId }) => {
             showSocialMedia,
           },
         },
-        { merge: true }
+        true
       );
 
       setMessage({

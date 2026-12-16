@@ -1,12 +1,31 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { collection, collectionGroup, getDocs, limit, query, where } from "firebase/firestore";
+import { collection, getDocsFromServer, query, where } from "firebase/firestore";
 import { db } from "@/firebaseConfig";
 import { getSupportedCountry, isSupportedCountryCode, type SupportedCountryCode } from "@/config/supportedCountries";
 import { deriveMarketplaceCountries, derivePopularRoutes, derivePublicCities, filterMarketplaceByCountry, filterPublicCompanies, type PublicPartnerCompany, type PublicTripRecord } from "./marketplaceData";
 
+import { buildValidTripsFromWeeklyTrips, type ValidTrip } from "@/modules/compagnie/tripInstances/publicValidTripsService";
+
+export async function loadMarketplaceOffers(date?: string, country?: string) {
+  const snapshot = await getDocsFromServer(query(collection(db, "publicCompanies"),
+    where("publicPageEnabled", "==", true), where("status", "==", "actif"), where("onlineBookingEnabled", "==", true)));
+  const raw: Record<string, unknown>[] = snapshot.docs.map(d => ({ ...d.data(), id: d.id }));
+  const partners = filterPublicCompanies(raw, [], raw.length).filter(c =>
+    (!country || c.countryCode === country) && raw.filter(r => r.slug === c.slug).length === 1);
+  const trips: (ValidTrip & { companyId: string })[] = [];
+  const results = await Promise.allSettled(partners.map(async ({ companyId }) => {
+    const { validTrips } = await buildValidTripsFromWeeklyTrips({companyId, date});
+    for (const trip of validTrips) trips.push({ ...trip, companyId });
+  }));
+  const failed = results.filter(result => result.status === "rejected").length;
+  if (failed && failed === partners.length) throw new Error("Schedule unavailable");
+  const companies = filterPublicCompanies(raw, trips, raw.length).filter(c => c.tripCount > 0);
+  return { companies, trips, partial: failed > 0 };
+}
+
 const COUNTRY_STORAGE_KEY = "teliya.marketplace.countryCode";
 
-export function useMarketplaceData() {
+export function useMarketplaceData(initialCountry?: string | null) {
   const [allTrips, setAllTrips] = useState<PublicTripRecord[]>([]);
   const [allCompanies, setAllCompanies] = useState<PublicPartnerCompany[]>([]);
   const [loading, setLoading] = useState(true);
@@ -14,7 +33,7 @@ export function useMarketplaceData() {
   const [revision, setRevision] = useState(0);
   const [selectedCountryCode, setSelectedCountryCodeState] = useState<SupportedCountryCode | null>(() => {
     try {
-      const stored = localStorage.getItem(COUNTRY_STORAGE_KEY);
+      const stored = initialCountry ?? localStorage.getItem(COUNTRY_STORAGE_KEY);
       return isSupportedCountryCode(stored) ? stored.toUpperCase() as SupportedCountryCode : null;
     } catch { return null; }
   });
@@ -26,24 +45,11 @@ export function useMarketplaceData() {
       setLoading(true);
       setError(false);
       try {
-        const [tripSnapshot, companySnapshot] = await Promise.all([
-          getDocs(query(collectionGroup(db, "weeklyTrips"), limit(300))),
-          getDocs(query(collection(db, "companies"), where("publicPageEnabled", "==", true), limit(100))),
-        ]);
-        const rawCompanies: Array<Record<string, unknown>> = companySnapshot.docs.map((document) => ({ id: document.id, ...document.data() }));
-        const eligibleCompanies = filterPublicCompanies(rawCompanies, [], 100);
-        const eligibleIds = new Set(eligibleCompanies.map((company) => company.companyId));
-        const trips = tripSnapshot.docs.flatMap((document) => {
-          const data = document.data();
-          if (data.active === false || data.isActive === false || data.disabled === true) return [];
-          const companyId = document.ref.path.split("/")[1] ?? "";
-          const departure = String(data.departureCity ?? data.departure ?? data.depart ?? "").trim();
-          const arrival = String(data.arrivalCity ?? data.arrival ?? data.arrivee ?? "").trim();
-          return eligibleIds.has(companyId) && departure && arrival ? [{ companyId, departure, arrival }] : [];
-        });
+        const { companies, trips, partial } = await loadMarketplaceOffers();
+        if (partial) throw new Error("Incomplete public schedule");
         if (!cancelled) {
           setAllTrips(trips);
-          setAllCompanies(filterPublicCompanies(rawCompanies, trips, 100));
+          setAllCompanies(companies);
           setLoading(false);
         }
       } catch {
@@ -74,7 +80,7 @@ export function useMarketplaceData() {
     countries: countryCodes.map(getSupportedCountry),
     selectedCountryCode: effectiveCountryCode,
     setSelectedCountryCode,
-    diagnostics: { companiesLoaded: allCompanies.length, eligiblePartners: filtered.companies.length, activeTrips: filtered.trips.length, publicCities: publicCities.length, companyReadLimit: 100, tripReadLimit: 300 },
+    diagnostics: { companiesLoaded: allCompanies.length, eligiblePartners: filtered.companies.length, activeTrips: filtered.trips.length, publicCities: publicCities.length },
     retry,
   };
 }

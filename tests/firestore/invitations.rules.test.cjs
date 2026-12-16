@@ -15,6 +15,7 @@ const {
   serverTimestamp,
   setDoc,
   updateDoc,
+  writeBatch,
   where,
 } = require("firebase/firestore");
 
@@ -228,13 +229,24 @@ async function main() {
     })
   );
 
-  await assertSucceeds(
+  await assertFails(
     updateDoc(doc(authDb(INVITED_UID, { email: INVITED_EMAIL }), `invitations/${TOKEN}`), {
       status: "accepted",
       acceptedAt: serverTimestamp(),
       uid: INVITED_UID,
     })
   );
+  const verified = authDb(INVITED_UID, { email: INVITED_EMAIL, email_verified: true });
+  const batch = writeBatch(verified);
+  batch.set(doc(verified, "users", INVITED_UID), {
+    uid: INVITED_UID, email: INVITED_EMAIL, nom: "Test", role: "chefAgence",
+    companyId: COMPANY_ID, agencyId: AGENCY_ID, invitationId: TOKEN,
+    createdAt: serverTimestamp(), lastLogin: serverTimestamp(),
+  });
+  batch.update(doc(verified, "invitations", TOKEN), {
+    status: "accepted", acceptedAt: serverTimestamp(), uid: INVITED_UID,
+  });
+  await assertSucceeds(batch.commit());
 
   await seedBase();
 

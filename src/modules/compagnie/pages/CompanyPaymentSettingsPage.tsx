@@ -182,7 +182,8 @@ const CompanyPaymentSettingsPage: React.FC<CompanyPaymentSettingsPageProps> = ({
 
         // 2) paymentConfigs
         try {
-          const configsSnap = await getDocs(collection(db, 'companies', companyId, 'paymentConfigs'));
+          const configsSnap = await getDocs(query(collection(db, 'companies', companyId, 'paymentConfigs'),
+            where('active', '==', true), where('isEnabled', '==', true)));
           const configsMap: Record<string, PaymentConfigByCompany> = {};
           configsSnap.docs.forEach((d) => {
             const cfg = d.data() as Omit<PaymentConfigByCompany, 'methodId'> & { methodId?: string };
@@ -249,14 +250,14 @@ const CompanyPaymentSettingsPage: React.FC<CompanyPaymentSettingsPageProps> = ({
     }
 
     const requiresMerchantCode = Boolean(methodGlobal.requiresMerchantCode);
-    const requiresPhoneNumber = Boolean(methodGlobal.requiresPhoneNumber);
+    const requiresPhoneNumber = methodGlobal.type === 'wallet_number' || Boolean(methodGlobal.requiresPhoneNumber);
 
     if (requiresMerchantCode && !formData.merchantCode.trim()) {
       setError('merchantCode requis pour cette méthode.');
       return;
     }
     if (requiresPhoneNumber && !formData.phoneNumber.trim()) {
-      setError('phoneNumber requis pour cette méthode.');
+      setError('Numéro de réception requis pour cette méthode.');
       return;
     }
 
@@ -324,7 +325,15 @@ const CompanyPaymentSettingsPage: React.FC<CompanyPaymentSettingsPageProps> = ({
     if (!methodId) return;
 
     const current = configsByMethodId[methodId];
-    const nextEnabled = !(current?.isEnabled ?? true);
+    if (!current?.isEnabled) {
+      const method = availableMethods.find(item => item.id === methodId);
+      if (method) {
+        handleSelectMethod(method);
+        setFormData(prev => ({ ...prev, isEnabled: true }));
+      }
+      return;
+    }
+    const nextEnabled = false;
 
     setLoading(true);
     try {
@@ -334,6 +343,7 @@ const CompanyPaymentSettingsPage: React.FC<CompanyPaymentSettingsPageProps> = ({
         {
           companyId,
           methodId,
+          active: nextEnabled,
           isEnabled: nextEnabled,
           updatedAt: serverTimestamp(),
         },
@@ -386,7 +396,7 @@ const CompanyPaymentSettingsPage: React.FC<CompanyPaymentSettingsPageProps> = ({
           >
             {availableMethods.map((method) => {
               const cfg = configsByMethodId[method.id ?? ''];
-              const enabled = cfg?.isEnabled ?? true;
+              const enabled = cfg?.isEnabled ?? false;
 
               return (
                 <div
@@ -450,7 +460,7 @@ const CompanyPaymentSettingsPage: React.FC<CompanyPaymentSettingsPageProps> = ({
             (() => {
               const methodGlobal = availableMethods.find((m) => m.id === selectedMethodId);
               const requiresMerchantCode = Boolean(methodGlobal?.requiresMerchantCode);
-              const requiresPhoneNumber = Boolean(methodGlobal?.requiresPhoneNumber);
+              const requiresPhoneNumber = methodGlobal?.type === 'wallet_number' || Boolean(methodGlobal?.requiresPhoneNumber);
 
               return (
                 <>
@@ -482,7 +492,7 @@ const CompanyPaymentSettingsPage: React.FC<CompanyPaymentSettingsPageProps> = ({
 
                   {requiresPhoneNumber && (
                     <div>
-                      <label className="block text-sm font-medium text-gray-700 mb-1">phoneNumber *</label>
+                      <label className="block text-sm font-medium text-gray-700 mb-1">Numéro de réception *</label>
                       <input
                         type="text"
                         name="phoneNumber"

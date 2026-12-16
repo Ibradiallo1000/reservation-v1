@@ -12,6 +12,7 @@ import {
   collection,
   doc,
   addDoc,
+  runTransaction,
   getDocs,
   query,
   where,
@@ -133,7 +134,7 @@ export async function createCashTransaction(params: CreateCashTransactionParams)
   }
 
   const ref = cashTransactionsRef(params.companyId);
-  const docRef = await addDoc(ref, {
+  const entry = {
     reservationId: params.reservationId,
     sessionId,
     sourceType,
@@ -154,11 +155,20 @@ export async function createCashTransaction(params: CreateCashTransactionParams)
     accountId: params.accountId ?? null,
     createdAt: serverTimestamp(),
     paidAtAt: serverTimestamp(),
-  });
-  // Online : aucune écriture ledger ici — obligatoirement paymentService.confirmPayment.
+  };
   if (sourceType === "online") {
-    return docRef.id;
+    const receipt = doc(ref, "online_" + params.reservationId);
+    return runTransaction(db, async tx => {
+      const existing = await tx.get(receipt);
+      if (!existing.exists()) tx.set(receipt, entry);
+      else if (existing.get("amount") !== entry.amount || existing.get("locationId") !== entry.locationId
+        || existing.get("reservationId") !== entry.reservationId || existing.get("currency") !== entry.currency) {
+        throw new Error("Conflit sur la pièce de caisse en ligne.");
+      }
+      return receipt.id;
+    });
   }
+  const docRef = await addDoc(ref, entry);
   // Guichet / transfer : une écriture payment_received ledger par transaction de caisse.
   if (sourceType === "guichet" || sourceType === "transfer") {
     try {

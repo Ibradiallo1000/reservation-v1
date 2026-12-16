@@ -18,13 +18,7 @@ import {
 import {
   doc,
   getDoc,
-  setDoc,
-  getDocs,
-  query,
-  collection,
   updateDoc,
-  where,
-  serverTimestamp,
   Timestamp,
 } from "firebase/firestore";
 import { auth, db } from "@/firebaseConfig";
@@ -93,117 +87,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
   const [isLoggingOut, setIsLoggingOut] = useState(false);
   const subscribedRef = useRef(false);
 
-  /* =========================
-     Attacher invitation
-  ========================= */
-  const attachInvitationIfNeeded = useCallback(
-    async (firebaseUser: FirebaseUser) => {
-      if (isLoggingOut) return;
-      if (!firebaseUser.email) return;
-
-      console.log("[AuthContext] attachInvitationIfNeeded: vérification pour", firebaseUser.uid, firebaseUser.email);
-      const userRef = doc(db, "users", firebaseUser.uid);
-      const existing = await getDoc(userRef);
-      if (existing.exists()) {
-        console.log("[AuthContext] attachInvitationIfNeeded: document users existe déjà pour", firebaseUser.uid);
-      }
-
-      // Les invitations sont stockées avec email en minuscules ; Auth peut garder la casse
-      const emailNorm = firebaseUser.email.trim().toLowerCase();
-      const q = query(
-        collection(db, "invitations"),
-        where("email", "==", emailNorm),
-        where("status", "==", "pending")
-      );
-
-      let snap;
-      try {
-        snap = await getDocs(q);
-      } catch (error: any) {
-        if (error?.code === "permission-denied") {
-          console.log("[AuthContext] attachInvitationIfNeeded: lecture invitations non autorisée pour", emailNorm);
-          return;
-        }
-        throw error;
-      }
-      if (snap.empty) {
-        console.log("[AuthContext] attachInvitationIfNeeded: aucune invitation en attente pour", emailNorm);
-        return;
-      }
-
-      const invite = snap.docs[0];
-      const data: any = invite.data();
-      console.log("[AuthContext] attachInvitationIfNeeded: invitation trouvée", { inviteId: invite.id, role: data.role, companyId: data.companyId, agencyId: data.agencyId });
-      const invRole = data.role ?? "chefAgence";
-      const canonicalRole =
-        invRole === "comptable" && data.agencyId
-          ? "agency_accountant"
-          : invRole === "comptable"
-            ? "company_accountant"
-            : invRole === "company_ceo"
-              ? "admin_compagnie"
-              : invRole;
-      const nom = (data.fullName ?? data.name ?? "").trim() || firebaseUser.email || "";
-
-      if (!existing.exists()) {
-        // Créer le document users (chef d'agence ou autre rôle) avec le format attendu
-        console.log("[AuthContext] attachInvitationIfNeeded: création du document users/", firebaseUser.uid, { role: canonicalRole, companyId: data.companyId, agencyId: data.agencyId });
-        await setDoc(userRef, {
-          uid: firebaseUser.uid,
-          email: firebaseUser.email,
-          nom,
-          role: canonicalRole,
-          companyId: data.companyId ?? "",
-          agencyId: data.agencyId ?? "",
-          invitationId: invite.id,
-          createdAt: serverTimestamp(),
-          lastLogin: serverTimestamp(),
-        });
-        console.log("[AuthContext] attachInvitationIfNeeded: document users créé avec succès pour", firebaseUser.uid);
-      } else {
-        // Utilisateur déjà présent : mettre à jour avec la nouvelle agence / rôle
-        console.log("[AuthContext] attachInvitationIfNeeded: mise à jour du document users/", firebaseUser.uid, { role: canonicalRole, companyId: data.companyId, agencyId: data.agencyId });
-        await updateDoc(userRef, {
-          role: canonicalRole,
-          companyId: data.companyId ?? "",
-          agencyId: data.agencyId ?? "",
-          invitationId: invite.id,
-          lastLogin: serverTimestamp(),
-          ...(nom ? { nom } : {}),
-        });
-        console.log("[AuthContext] attachInvitationIfNeeded: document users mis à jour avec succès pour", firebaseUser.uid);
-      }
-
-      await updateDoc(invite.ref, {
-        status: "accepted",
-        uid: firebaseUser.uid,
-        acceptedAt: serverTimestamp(),
-      });
-      console.log("[AuthContext] attachInvitationIfNeeded: invitation marquée acceptée");
-
-      if (data.companyId && data.agencyId) {
-        const agencyUserRef = doc(
-          db,
-          "companies",
-          data.companyId,
-          "agences",
-          data.agencyId,
-          "users",
-          invite.id
-        );
-        try {
-          await updateDoc(agencyUserRef, {
-            invitationPending: false,
-            uid: firebaseUser.uid,
-          });
-        } catch {
-          /* Doc may not exist; ignore */
-        }
-      }
-    },
-    [isLoggingOut]
-  );
-
+  // Invitation activation is explicit and atomic in AcceptInvitationPage.
   /* =========================
      Charger utilisateur
   ========================= */
@@ -211,10 +95,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
     async (firebaseUser: FirebaseUser) => {
       if (isLoggingOut) return;
 
-      await attachInvitationIfNeeded(firebaseUser);
-
       const userRef = doc(db, "users", firebaseUser.uid);
       const snap = await getDoc(userRef);
+      if (auth.currentUser?.uid !== firebaseUser.uid) return;
 
       if (!snap.exists()) {
         setUser({
@@ -291,12 +174,14 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
         }
       }
 
+      if (auth.currentUser?.uid !== firebaseUser.uid) return;
       setUser(customUser);
 
       if (customUser.companyId) {
         const companySnap = await getDoc(
           doc(db, "companies", customUser.companyId)
         );
+        if (auth.currentUser?.uid !== firebaseUser.uid) return;
         setCompany(
           companySnap.exists()
             ? ({ ...(companySnap.data() as Company), id: companySnap.id })
@@ -306,7 +191,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
         setCompany(null);
       }
     },
-    [attachInvitationIfNeeded, isLoggingOut]
+    [isLoggingOut]
   );
 
   const refreshUser = useCallback(async () => {
@@ -363,14 +248,19 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({
           return;
         }
 
+        setUser(previous => previous?.uid === fbUser.uid ? previous : null);
+        setCompany(null);
         try {
           await fetchUserDoc(fbUser);
         } catch (e: any) {
+          if (auth.currentUser?.uid !== fbUser.uid) return;
+          setUser(null);
+          setCompany(null);
           if (e?.code !== "permission-denied") {
             console.error("❌ AuthContext error:", e);
           }
         } finally {
-          setLoading(false);
+          if (auth.currentUser?.uid === fbUser.uid) setLoading(false);
         }
       });
     });

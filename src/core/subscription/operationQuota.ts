@@ -23,6 +23,7 @@ export type OperationPlanConfig = {
 };
 
 export type OperationQuotaCompany = {
+  subscription?: {versionId?:string; status?:string; snapshot?:{priceMonthly:number;includedOperations:number|null;overage:number|null}};
   plan?: unknown;
   planId?: unknown;
   currentMonthOperations?: unknown;
@@ -92,7 +93,13 @@ export function getOperationQuotaStatus(
   plansData: Partial<Record<Plan, OperationPlanConfig>> = {}
 ): OperationQuotaStatus {
   const planId = normalizePlan(String(company.plan ?? company.planId ?? ""));
-  const planConfig = normalizeOperationPlanConfig(
+  const sub = company.subscription;
+  const terms = sub?.versionId ? sub.snapshot : undefined;
+  const planConfig = terms ? {
+    price: terms.priceMonthly,
+    includedOperations: terms.includedOperations === null ? Infinity : terms.includedOperations,
+    overage: terms.overage ?? 0,
+  } : normalizeOperationPlanConfig(
     plansData[planId],
     DEFAULT_OPERATION_PLANS[planId]
   );
@@ -107,7 +114,7 @@ export function getOperationQuotaStatus(
     currentMonthOperations,
     includedOperations,
     usageRatio,
-    canPerform: canPerformOperation(company, planConfig),
+    canPerform: (!sub?.versionId || sub.status !== "pending_activation") && canPerformOperation(company, planConfig),
     isNearLimit: usageRatio >= 0.8,
   };
 }
@@ -192,6 +199,7 @@ export function operationQuotaErrorMessage(error: unknown): string | null {
 export async function assertAndIncrementOperationInTransaction(
   transaction: Transaction,
   companyRef: DocumentReference,
+  proof: { kind: "guichet" | "shipment" | "online"; agencyId: string; id: string },
   plansData: Partial<Record<Plan, OperationPlanConfig>> = {}
 ): Promise<OperationQuotaStatus> {
   console.log("📥 TRANSACTION START");
@@ -199,7 +207,6 @@ export async function assertAndIncrementOperationInTransaction(
   if (!companySnap.exists()) {
     throw new Error("Company not found");
   }
-  console.log("🏢 COMPANY DATA", companySnap.data());
   const company = companySnap.exists()
     ? (companySnap.data() as OperationQuotaCompany)
     : {};
@@ -215,9 +222,11 @@ export async function assertAndIncrementOperationInTransaction(
   const month = currentBillingMonth();
   console.log("INCREMENT operations BEFORE", status.currentMonthOperations);
   console.log("➕ INCREMENTING OPERATIONS");
+  transaction.set(doc(companyRef, "operationReceipts", proof.id), proof);
   transaction.update(
     companyRef,
     {
+      operationProof: proof,
       currentMonth: month,
       currentOperationsMonth: month,
       currentMonthOperations: nextUsage,

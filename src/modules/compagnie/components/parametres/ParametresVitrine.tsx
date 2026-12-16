@@ -1,10 +1,11 @@
+import { updatePublishedCompany } from "@/shared/publicCompany";
 // =============================================
 // src/pages/ParametresVitrine.tsx
 // VERSION STABLE ADMIN PLATEFORME
 // =============================================
 
 import React, { useEffect, useState } from "react";
-import { doc, getDoc, updateDoc } from "firebase/firestore";
+import { doc, getDoc } from "firebase/firestore";
 import { db } from "@/firebaseConfig";
 import { useAuth } from "@/contexts/AuthContext";
 import ImageSelectorModal from "@/shared/ui/ImageSelectorModal";
@@ -96,7 +97,7 @@ const ParametresVitrine: React.FC<ParametresVitrineProps> = ({
           const data = snap.data();
           setCompanyData((prev) => ({
             ...prev,
-            ...data,
+            ...Object.fromEntries(Object.keys(prev).filter(k => k in data).map(k => [k, data[k]])),
             about: data?.about && typeof data.about === "object" ? { ...data.about } : {},
           }));
         }
@@ -128,7 +129,7 @@ const ParametresVitrine: React.FC<ParametresVitrineProps> = ({
     payload.about = Object.keys(aboutClean).length > 0 ? aboutClean : {};
 
     try {
-      await updateDoc(
+      await updatePublishedCompany(
         doc(db, "companies", effectiveCompanyId),
         payload
       );

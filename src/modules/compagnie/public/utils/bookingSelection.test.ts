@@ -7,6 +7,13 @@ const trips = [
 ];
 
 describe("public booking selection restoration", () => {
+  it("never replaces a selected agency or sold departure with a simultaneous offer", () => {
+    const selection = selectionFromUrl("test", new URLSearchParams("departure=Bamako&arrival=Segou&date=2026-07-20&time=08%3A00"))!;
+    const candidates = [trips[0], { ...trips[0], id: "different", agencyId: "agency-2" }];
+    expect(findSelectedTrip(candidates, selection)).toBeNull();
+    expect(findSelectedTrip(candidates, { ...selection, agencyId: "agency-2" })?.id).toBe("different");
+    expect(findSelectedTrip(candidates, { ...selection, tripId: "gone" })).toBeNull();
+  });
   it("accepts the Phase 7.4 location state contract", () => {
     expect(parseBookingSelection({ slug: "mali-trans", id: "instance-2", agenceId: "agency-1", departure: "Bamako", arrival: "Ségou", date: "2026-07-20", time: "10:00", price: 6000 }))
       .toMatchObject({ companySlug: "mali-trans", tripId: "instance-2", agencyId: "agency-1" });

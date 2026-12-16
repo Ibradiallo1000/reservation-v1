@@ -1,7 +1,7 @@
 /**
  * Chargement fiable des infos compagnie côté parcours public :
  * 1) sessionStorage (`companyInfo`) si id cohérent avec companyId attendu
- * 2) sinon Firestore `companies/{companyId}`
+ * 2) sinon Firestore `publicCompanies/{companyId}`
  * Ne pas utiliser le résultat si ok === false — afficher l’erreur à la place.
  */
 
@@ -95,7 +95,7 @@ export async function loadPublicCompanyInfoSessionThenFirestore(
     return { ok: true, info: fromSession };
   }
 
-  const snap = await getDoc(doc(db, "companies", cid));
+  const snap = await getDoc(doc(db, "publicCompanies", cid));
   if (!snap.exists()) {
     return {
       ok: false,
@@ -122,7 +122,7 @@ export async function enrichPublicCompanyForUploadPreuve(
 > {
   const [pmSnap, cSnap] = await Promise.all([
     getDocs(query(collection(db, "paymentMethods"), where("companyId", "==", base.id))),
-    getDoc(doc(db, "companies", base.id)),
+    getDoc(doc(db, "publicCompanies", base.id)),
   ]);
 
   if (!cSnap.exists()) {

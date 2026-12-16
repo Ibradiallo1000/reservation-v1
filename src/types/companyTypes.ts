@@ -135,6 +135,7 @@ export type PlanType = "free" | "premium" | "pro" | "enterprise";
    COMPANY (VERSION PROPRE)
 ========================= */
 export interface Company {
+  status?: string;
   id: string;
   nom: string;
   /** Code court affiché sur bordereaux / colis (optionnel). */

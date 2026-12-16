@@ -160,7 +160,7 @@ const ClientMesBilletsPage: React.FC<ClientMesBilletsPageProps> = ({ company }) 
     if (!slug) return;
     void (async () => {
       try {
-        const companies = await getDocs(query(collection(db, "companies"), where("slug", "==", slug)));
+        const companies = await getDocs(query(collection(db, "publicCompanies"), where("slug", "==", slug)));
         if (!companies.empty) {
           const data = companies.docs[0].data();
           setTheme({
