@@ -1,3 +1,4 @@
+import { contractTerms } from "@/shared/subscription/contractTerms";
 import React, { useEffect, useMemo, useState } from "react";
 import { useParams } from "react-router-dom";
 import {
@@ -203,7 +204,8 @@ const ParametresPlan: React.FC<Props> = ({ companyId }) => {
     [company?.plan, company?.planId]
   );
 
-  const activePlan = plans[currentPlanId];
+  const contract = contractTerms(company?.subscription);
+  const activePlan = contract ?? plans[currentPlanId];
   const usedOperations = getCurrentMonthOperations(company);
   const usagePercent =
     activePlan.includedOperations > 0
@@ -244,6 +246,15 @@ const ParametresPlan: React.FC<Props> = ({ companyId }) => {
   if (loading || !company) {
     return <div className="p-6">Chargement...</div>;
   }
+
+  if (contract === null) return <p role="alert">Conditions du contrat indisponibles.</p>;
+  if (contract) return <SectionCard title="Plan & abonnement" icon={Shield} description={contract.name}>
+    <p>{nf.format(contract.price)} FCFA / mois hors essai</p>
+    <p>{nf.format(usedOperations)} opérations utilisées · {contract.unlimited ? "Opérations illimitées" :
+      nf.format(contract.includedOperations)+" incluses, puis "+nf.format(contract.overage)+" FCFA / opération"}</p>
+    {company.subscriptionStatus==="trial" && <p>Aucun paiement d’abonnement requis pendant l’essai.</p>}
+    <p>Pour modifier ce contrat, contactez Teliya.</p>
+  </SectionCard>;
 
   return (
     <div className="space-y-6">

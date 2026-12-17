@@ -89,7 +89,7 @@ export default function AdminFinancesPage() {
 
   const billing = useMemo(() => {
     const rows = companies.map((company) => {
-      const planConfig = getCompanyPlanConfig(plans, company.plan);
+      const planConfig = getCompanyPlanConfig(plans, company.plan, company.contract);
       return {
         ...company,
         monthlyAmount: planConfig.price,

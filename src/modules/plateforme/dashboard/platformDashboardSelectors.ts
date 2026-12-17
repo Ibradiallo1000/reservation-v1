@@ -15,7 +15,7 @@ export function selectPlatformDashboard(
   const totalOperations = companies.reduce((sum, company) => sum + company.currentMonthOperations, 0);
   const mrr = companies
     .filter(isCompanyBillable)
-    .reduce((sum, company) => sum + getCompanyPlanConfig(plans, company.plan).price, 0);
+    .reduce((sum, company) => sum + getCompanyPlanConfig(plans, company.plan, company.contract).price, 0);
   const pendingRequests = requests.filter((request) => request.status === "pending").length;
   const companiesNearLimit = companies
     .filter((company) => getCompanyUsageRatio(company, plans) >= 0.8)

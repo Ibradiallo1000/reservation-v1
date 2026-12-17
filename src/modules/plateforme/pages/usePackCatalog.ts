@@ -1,3 +1,4 @@
+import { historicalItem, type Source } from "./catalogHistory";
 import { useEffect, useState } from "react";
 import { collection, onSnapshot } from "firebase/firestore";
 import { db } from "@/firebaseConfig";
@@ -22,4 +23,17 @@ export function usePackCatalog(enabled=true) {
     });
   },[enabled]);
   return {heads,versions,offers:activeOffers(heads,versions),error,loading};
+}
+
+export function useCommercialHistory(source?:Source) {
+  const [result,setResult]=useState<{source:Source; items:ReturnType<typeof historicalItem>[]; failed:boolean}>();
+  useEffect(()=>{
+    if(!source) return;
+    setResult(undefined);
+    return onSnapshot(collection(db,source),snapshot=>{
+      const rows=snapshot.docs.filter(d=>source!=="commercialPlanVersions" || d.get("kind")==="commercial_plan_version");
+      setResult({source,items:rows.map(d=>historicalItem(d.id,d.data())),failed:false});
+    },()=>setResult({source,items:[],failed:true}));
+  },[source]);
+  return result?.source===source?result:undefined;
 }

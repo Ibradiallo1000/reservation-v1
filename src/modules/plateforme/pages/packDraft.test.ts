@@ -15,6 +15,22 @@ describe("Brouillons locaux des packs", () => {
     expect(catalogEnabled({ ...local, projectId: "teliya-staging-36e37" })).toBe(false);
   });
 
+  it("exige le mode, le projet et l’activation explicite du catalogue Staging", () => {
+    const env = assertSafeFirebaseEnvironment({
+      hostname: "staging.example.test", mode: "staging", projectId: "teliya-staging-36e37",
+    });
+    expect(catalogEnabled(env, "staging", "true")).toBe(true);
+    for (const value of ["", "false", "1", "TRUE"]) {
+      expect(catalogEnabled(env, "staging", value)).toBe(false);
+    }
+    expect(catalogEnabled(env, "development", "true")).toBe(false);
+    expect(catalogEnabled(env, "production", "true")).toBe(false);
+    expect(catalogEnabled({...env, projectId:"other"}, "staging", "true")).toBe(false);
+    expect(catalogEnabled({...env, isProductionProject:true}, "staging", "true")).toBe(false);
+    expect(catalogEnabled({...env, environment:"production"}, "staging", "true")).toBe(false);
+    expect(catalogEnabled({...env, transport:"emulators"}, "staging", "true")).toBe(false);
+  });
+
   it("conserve le pourcentage et distingue les opérations des réservations", () => {
     const p = draft();
     expect(p).toMatchObject({priceMonthly:100000, digitalFeePercent:2, feeGuichet:0,

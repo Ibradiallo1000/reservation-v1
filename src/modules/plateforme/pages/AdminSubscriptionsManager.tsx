@@ -187,7 +187,7 @@ export default function AdminSubscriptionsManager() {
 
   const activeSubscriptions = useMemo(() => {
     return companies.map((company) => {
-      const planConfig = getCompanyPlanConfig(plans, company.plan);
+      const planConfig = getCompanyPlanConfig(plans, company.plan, company.contract);
       return {
         ...company,
         monthlyPrice: planConfig.price,

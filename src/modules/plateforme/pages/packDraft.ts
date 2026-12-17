@@ -1,7 +1,18 @@
 import { FIREBASE_PROJECTS, type EnvironmentSafetyResult } from "@/config/environmentSafety";
 
-export function catalogEnabled(env: EnvironmentSafetyResult) {
-  return env.isLocalHost && env.transport === "emulators" && env.projectId === FIREBASE_PROJECTS.local;
+// Select the data source only. Firestore rules enforce platform admin access.
+export function catalogEnabled(
+  env: EnvironmentSafetyResult,
+  mode = import.meta.env.MODE,
+  stagingOptIn = import.meta.env.VITE_STAGING_PACK_CATALOG,
+) {
+  if (env.isProductionProject || env.environment === "production" || mode === "production") return false;
+  if (env.transport === "emulators") {
+    return env.isLocalHost && env.projectId === FIREBASE_PROJECTS.local;
+  }
+  return mode === "staging" && stagingOptIn === "true" &&
+    env.transport === "cloud" && env.environment === "staging" &&
+    env.projectId === FIREBASE_PROJECTS.staging;
 }
 
 export const support = { basic:"Basic", standard:"Standard", priority:"Prioritaire", premium:"Premium", enterprise:"Enterprise" };

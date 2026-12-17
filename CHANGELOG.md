@@ -1,5 +1,16 @@
 # Journal des changements
 
+## v0.1.0-rc.2 — 17 décembre 2026
+
+- Raccordement Staging opt-in du catalogue versionné et protection contre l’initialisation automatique des anciens prix.
+- Archives des packs, extensions et services consultables en lecture seule. Modèles Standard et Premium inchangés.
+- Simulation sur sauvegarde, publication et retour par archivage testés sur instance jetable.
+- Lecture des conditions contractuelles figées et exclusion des essais versionnés des revenus mensuels estimés.
+- Règles de confidentialité et de lecture historiques réconciliées. Configuration Hosting limitée à Staging.
+- 12 suites de règles, 2 tests catalogue, 183 tests hors ligne, typecheck et build réussis. Recette Premium réussie sur Auth et Firestore isolés.
+- Migration réservée à la session locale Staging explicitement activée. Simulation par défaut et double confirmation des opérations de reprise.
+- Notification PWA Staging et maintenance Hosting vérifiées localement. [Ordre de publication et repli](docs/release/PLAN-VALIDATION-STAGING-PRODUCTION.md). Aucune publication Firebase dans cette version Git.
+
 ## v0.1.0-rc.1 — 16 décembre 2026
 
 Point de sauvegarde pour préparer la recette Staging. Déploiement suspendu.

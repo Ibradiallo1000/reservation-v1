@@ -318,12 +318,15 @@ function SystemPlansManager() {
         await dbReady;
         const snap = await getDoc(PLANS_SETTINGS_REF);
         const nextPlans = mergeWithDefaults(snap.exists() ? snap.data() : null);
-        if (!snap.exists() || !isCompletePlansSettings(snap.data())) {
+        // Opening the legacy screen must never initialize or replace Staging settings.
+        const initialize = environmentInfo.environment !== "staging" &&
+          (!snap.exists() || !isCompletePlansSettings(snap.data()));
+        if (initialize) {
           await setDoc(PLANS_SETTINGS_REF, editablePayload(nextPlans));
         }
         if (!cancelled) {
           setPlans(nextPlans);
-          if (!snap.exists()) {
+          if (initialize && !snap.exists()) {
             setStatusMessage("Configuration initialisee dans Firestore.");
           }
         }

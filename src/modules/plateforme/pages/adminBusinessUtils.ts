@@ -1,3 +1,4 @@
+import { contractTerms } from "@/shared/subscription/contractTerms";
 import type { QueryDocumentSnapshot } from "firebase/firestore";
 import { Timestamp } from "firebase/firestore";
 import { normalizeReservation } from "@/lib/normalizeReservation";
@@ -20,6 +21,7 @@ export type AdminCompanyRecord = {
   pays: string;
   status: string;
   plan: Plan;
+  contract?: ReturnType<typeof contractTerms>;
   subscriptionStatus: string;
   currentMonthOperations: number;
   totalPaymentsReceived: number;
@@ -124,23 +126,28 @@ export function formatDateTime(value: Date | null): string {
 
 export function getCompanyPlanConfig(
   plans: SystemPlansConfig,
-  plan: Plan | string | null | undefined
+  plan: Plan | string | null | undefined,
+  contract?: ReturnType<typeof contractTerms>
 ): SystemPlansConfig[SystemPlanId] {
-  return plans[normalizePlan(plan)];
+  const legacy = plans[normalizePlan(plan)];
+  if (contract === undefined) return legacy;
+  return { id:legacy.id, name:legacy.name, price:contract?.price ?? 0,
+    includedOperations:contract?.includedOperations ?? 0, overage:contract?.overage ?? 0 };
 }
 
 export function getCompanyUsageRatio(
-  company: Pick<AdminCompanyRecord, "plan" | "currentMonthOperations">,
+  company: Pick<AdminCompanyRecord, "plan" | "currentMonthOperations" | "contract">,
   plans: SystemPlansConfig
 ): number {
-  const config = getCompanyPlanConfig(plans, company.plan);
+  const config = getCompanyPlanConfig(plans, company.plan, company.contract);
   if (config.includedOperations <= 0) return 0;
   return Math.min(1, company.currentMonthOperations / config.includedOperations);
 }
 
-export function isCompanyBillable(company: Pick<AdminCompanyRecord, "status" | "subscriptionStatus">): boolean {
+export function isCompanyBillable(company: Pick<AdminCompanyRecord, "status" | "subscriptionStatus" | "contract">): boolean {
   const status = String(company.status || "").toLowerCase();
   const subscriptionStatus = String(company.subscriptionStatus || "").toLowerCase();
+  if (company.contract === null || (company.contract && subscriptionStatus !== "active")) return false;
   return status !== "inactif" && subscriptionStatus !== "suspended";
 }
 
@@ -155,7 +162,8 @@ export function normalizeCompanyRecord(id: string, raw: unknown): AdminCompanyRe
     pays: String(data.pays ?? ""),
     status: String(data.status ?? "actif"),
     plan: normalizePlan(String(data.plan ?? data.planId ?? "")),
-    subscriptionStatus: String(data.subscriptionStatus ?? "active"),
+    contract: contractTerms(data.subscription),
+    subscriptionStatus: String(data.subscriptionStatus ?? (isRecord(data.subscription) && data.subscription.versionId ? data.subscription.status ?? "unknown" : "active")),
     currentMonthOperations: Math.max(0, toNumber(data.currentMonthOperations, 0)),
     totalPaymentsReceived: Math.max(0, toNumber(data.totalPaymentsReceived, 0)),
     createdAt: toDate(data.createdAt),

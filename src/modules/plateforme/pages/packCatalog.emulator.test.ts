@@ -1,3 +1,4 @@
+import { migrateCatalog } from "./catalogMigration";
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { assertFails, initializeTestEnvironment } from "@firebase/rules-unit-testing";
@@ -6,9 +7,32 @@ import { blankPack, activeOffers, initialContract, type Head, type Revision } fr
 import { catalogPath, changePack } from "./packStore";
 
 describe.skipIf(process.env.TELIYA_CATALOG_TEST !== "1")("Catalogue sur émulateur",()=>{
+  it("simule, publie et retire les packs sans doublons ni suppression",async()=>{
+    const env=await initializeTestEnvironment({projectId:"demo-rc1-catalog",
+      firestore:{host:"127.0.0.1",port:18761,rules:readFileSync("firestore.rules","utf8")}});
+    try{
+      const db=env.authenticatedContext("platform",{role:"admin_platforme"}).firestore() as unknown as Firestore;
+      const legacy=doc(db,catalogPath,"legacy");
+      await env.withSecurityRulesDisabled(ctx=>setDoc(doc(ctx.firestore() as unknown as Firestore,catalogPath,"legacy"),
+        {kind:"commercial_plan_version",name:"Ancien",status:"published"}));
+      expect((await migrateCatalog(db)).map(p=>p.state)).toEqual(["absent","absent"]);
+      expect((await getDocFromServer(doc(db,catalogPath,"rc1-standard"))).exists()).toBe(false);
+      for(const action of ["prepare","publish","rollback"] as const){
+        const first=await migrateCatalog(db,action);
+        expect(await migrateCatalog(db,action)).toEqual(first);
+        const state={prepare:"draft",publish:"published",rollback:"archived"}[action];
+        expect(first.map(p=>p.state)).toEqual([state,state]);
+      }
+      await expect(migrateCatalog(db,"prepare")).rejects.toThrow();
+      expect((await getDocFromServer(legacy)).get("name")).toBe("Ancien");
+      for(const model of ["standard","premium"] as const)
+        expect((await getDocFromServer(doc(db,catalogPath,"rc1-"+model+"-v1"))).get("pack")).toEqual(blankPack(model));
+    } finally {await env.cleanup();}
+  },90000);
+
   it("protège les versions, la sélection, les accès et les changements simultanés",async()=>{
     const env=await initializeTestEnvironment({projectId:"demo-teliya-catalog-test",
-      firestore:{host:"127.0.0.1",port:8080,rules:readFileSync("firestore.rules","utf8")}});
+      firestore:{host:"127.0.0.1",port:18761,rules:readFileSync("firestore.rules","utf8")}});
     try{
       await env.withSecurityRulesDisabled(async ctx=>{
         const seed=ctx.firestore();

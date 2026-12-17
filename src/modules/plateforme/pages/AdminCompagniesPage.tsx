@@ -76,7 +76,7 @@ export default function AdminCompagniesPage() {
 
   const rows = useMemo(() => {
     return companies.map((company) => {
-      const planConfig = getCompanyPlanConfig(plans, company.plan);
+      const planConfig = getCompanyPlanConfig(plans, company.plan, company.contract);
       return {
         ...company,
         planConfig,
@@ -246,7 +246,7 @@ export default function AdminCompagniesPage() {
                           </div>
                           <div className="mt-2 text-sm font-semibold text-slate-900">
                             {company.currentMonthOperations.toLocaleString("fr-FR")} /{" "}
-                            {company.planConfig.includedOperations.toLocaleString("fr-FR")} operations
+                            {company.contract?.unlimited ? "Opérations illimitées" : company.planConfig.includedOperations.toLocaleString("fr-FR")+" opérations"}
                           </div>
                           <div className="mt-3 h-2 rounded-full bg-slate-200">
                             <div
@@ -261,7 +261,7 @@ export default function AdminCompagniesPage() {
                             Hors quota
                           </div>
                           <div className="mt-2 text-sm font-semibold text-slate-900">
-                            +{company.planConfig.overage.toLocaleString("fr-FR")} FCFA / operation
+                            {company.contract?.unlimited ? "Sans dépassement" : "+"+company.planConfig.overage.toLocaleString("fr-FR")+" FCFA / opération"}
                           </div>
                           <div className="mt-1 text-sm text-slate-500">
                             Statut abonnement: {company.subscriptionStatus || "active"}

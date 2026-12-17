@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { usePackCatalog } from "./usePackCatalog";
+import { usePackCatalog, useCommercialHistory } from "./usePackCatalog";
 import { Layers, Plus, Save, SlidersHorizontal, Ticket, Wallet } from "lucide-react";
 import { db } from "@/firebaseConfig";
 import { Button } from "@/shared/ui/button";
@@ -47,6 +47,20 @@ const tabs=["Packs","Extensions","Services","Historique"] as const;
 export default function PackStudio(){
   const {heads,versions,error:loadError,loading}=usePackCatalog();
   const [tab,setTab]=useState<typeof tabs[number]>("Packs");
+  const archive=useCommercialHistory(tab==="Historique"?"commercialPlanVersions":
+    tab==="Extensions"?"commercialAddons":tab==="Services"?"commercialServices":undefined);
+  const historyView=<Card className="space-y-3 p-4 text-sm">
+    <b>Catalogue historique · consultation uniquement</b>
+    {!archive?<p>Chargement…</p>:archive.failed?<p role="alert">Lecture de l’historique impossible.</p>:
+      !archive.items.length?<p>Aucun élément historique.</p>:archive.items.map(item=>
+        <div key={item.id} className="border-t pt-2">
+          <strong>{item.name}{item.version!==null && " · v"+item.version}</strong>
+          <p>{item.published?"Publié à l’origine":"Non publié"}
+            {item.amount!==null && " · "+item.amount.toLocaleString("fr-FR")+" FCFA/mois"}
+            {item.trial!==null && " · Essai de "+item.trial+" jours"}</p>
+          {item.modules.length>0 && <p className="break-words">{item.modules.join(" · ")}</p>}
+        </div>)}
+  </Card>;
   const [current,setCurrent]=useState<Head>();
   const [draft,setDraft]=useState(()=>blankPack());
   const [limited,setLimited]=useState(false);
@@ -55,6 +69,21 @@ export default function PackStudio(){
   const [error,setError]=useState("");
   const [notice,setNotice]=useState("");
   const [detail,setDetail]=useState<Revision>();
+  async function runMigration(){
+    if(busy) return;
+    setBusy(true); setError(""); setNotice("");
+    try {
+      const {migrateCatalog}=await import("./catalogMigration");
+      const preview=await migrateCatalog(db);
+      const summary=preview.map(p=>p.pack.name+" : "+p.state).join(" · ");
+      const action=window.prompt(summary+"\nAction (simulate, prepare, publish ou rollback)", "simulate");
+      if(!action || action==="simulate"){setNotice(summary);return;}
+      if(action!=="prepare" && action!=="publish" && action!=="rollback") throw Error("Action inconnue.");
+      const result=await migrateCatalog(db,action);
+      setNotice(result.map(p=>p.pack.name+" : "+p.state).join(" · "));
+    } catch(err){setError(err instanceof Error?err.message:"Reprise impossible.");}
+    finally{setBusy(false);}
+  }
   function change(patch:Partial<Pack>){setDraft(old=>({...old,...patch}));setError("");}
   function open(pack:Pack,head?:Head){
     setCurrent(head); setLimited(pack.includedOperations!==null); setDraft(pack); setEditing(true); setError(""); setNotice("");
@@ -75,6 +104,9 @@ export default function PackStudio(){
 
   if(!editing) return <main className="mx-auto max-w-6xl space-y-5 p-4 pb-24 sm:p-6">
     <header className="flex flex-wrap items-center justify-between gap-3">
+      {import.meta.env.DEV && import.meta.env.MODE==="staging" &&
+        import.meta.env.VITE_STAGING_CATALOG_MIGRATION==="true" &&
+        <Button disabled={busy||loading||!!loadError} onClick={runMigration}>Simulation et reprise Staging</Button>}
       <h1 className="text-2xl font-bold">Plans et tarifs</h1>
       {tab==="Packs"&&<Button disabled={busy||!!loadError||loading} onClick={()=>open(blankPack())}><Plus size={16}/>Nouveau pack</Button>}
     </header>
@@ -113,7 +145,7 @@ export default function PackStudio(){
       </div>
     </>:tab==="Historique"?<div className={grid}>
       <div className="min-w-0 space-y-2">
-        {!versions.length&&<p>Aucune version publiée.</p>}
+        {!versions.length&&<p>Aucune version du nouveau catalogue.</p>}
         {versions.map(v=>{
           const head=heads.find(h=>h.id===v.packId);
           return <button key={v.id} className="flex w-full flex-wrap justify-between gap-2 rounded-xl border p-3 text-left text-sm"
@@ -122,8 +154,9 @@ export default function PackStudio(){
         })}
         {heads.filter(h=>h.archived&&h.draft).map(h=><p key={h.id}>Brouillon archivé · {h.draft?.name}</p>)}
       </div>
+      {historyView}
       {detail&&<PackSummary pack={detail.pack}/>}
-    </div>:<Card className="p-6 text-sm">{tab==="Extensions"?"Aucune extension proposée.":"Aucun service supplémentaire proposé."}</Card>}
+    </div>:historyView}
   </main>;
 
   function numeric(k:Amount){

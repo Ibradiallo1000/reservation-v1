@@ -2291,7 +2291,30 @@ function agencyAccountantCanPostCashBalance(companyId, accountId, isCreate) {
       allow create, update, delete: if isPlatformAdmin();
     }
 
-    /* Plans catalog (subscription plans). Public read for plan selection; platform admin writes only. */
+    // Historical commercial documents are never subscription inputs or client-writable.
+    match /commercialAddons/{id} { allow read: if isPlatformAdmin(); }
+    match /commercialServices/{id} { allow read: if isPlatformAdmin(); }
+    match /productModules/{id} { allow read: if isPlatformAdmin(); }
+    match /productServices/{id} { allow read: if isPlatformAdmin(); }
+    match /planVersions/{id} { allow read: if isPlatformAdmin(); }
+    match /subscriptionAccessDivergences/{id} { allow read: if isPlatformAdmin(); }
+    function canReviewContract(id) {
+      return isPlatformAdmin() || (isAuth() && getUserRole() == 'admin_compagnie' && userCompanyId() == id);
+    }
+    match /companySubscriptions/{id} {
+      allow get: if canReviewContract(id);
+      match /entitlements/{key} { allow read: if canReviewContract(id); }
+      match /history/{event} { allow read: if isPlatformAdmin(); }
+    }
+    match /companyAccess/{id} {
+      allow get: if canReviewContract(id);
+      match /history/{event} { allow read: if isPlatformAdmin(); }
+    }
+    match /{path=**}/shipments/{shipmentId} {
+      allow list: if isPlatformAdmin();
+    }
+
+    // Only canonical heads can advance. Historical versions remain immutable.
     match /commercialPlanVersions/{id} {
       function money(x) {
         return x is int && x >= 0 && x <= 9007199254740991;
@@ -2511,7 +2534,7 @@ function agencyAccountantCanPostCashBalance(companyId, accountId, isCreate) {
         let h = get(/databases/$(database)/documents/commercialPlanVersions/$(sub.planId)).data;
         let v = get(/databases/$(database)/documents/commercialPlanVersions/$(sub.versionId)).data;
         return h.kind == 'head' && !h.archived && h.publishedId == sub.versionId
-          && v.kind == 'version' && v.packId == sub.planId && v.pack == sub.snapshot
+          && h.version == v.version && v.kind == 'version' && v.packId == sub.planId && v.pack == sub.snapshot
           && c.planId == sub.planId && c.plan == v.pack.name && sub.planName == v.pack.name
           && sub.status == c.subscriptionStatus && sub.planType == c.planType
           && c.digitalFeePercent == v.pack.digitalFeePercent && c.feeGuichet == v.pack.feeGuichet

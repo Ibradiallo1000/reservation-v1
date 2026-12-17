@@ -10,6 +10,7 @@ import { EnvironmentIndicator } from "@/shared/ui/EnvironmentIndicator";
 import { environmentInfo } from "@/firebaseConfig";
 
 /** Délai (ms) avant rechargement automatique quand une nouvelle version est détectée. */
+const staging = import.meta.env.MODE === "staging";
 const AUTO_RELOAD_DELAY_MS = 2000;
 
 const App: React.FC = () => {
@@ -26,6 +27,8 @@ const App: React.FC = () => {
     if (typeof window === "undefined") return;
     import("virtual:pwa-register").then(({ registerSW }) => {
       updateSWRef.current = registerSW({
+        // autoUpdate already activated the new worker. Keep the current form until consent.
+        onNeedReload: staging ? () => setNeedRefresh(true) : undefined,
         onNeedRefresh: () => {
           setNeedRefresh(true);
         },
@@ -36,7 +39,7 @@ const App: React.FC = () => {
 
   // Mise à jour automatique : après détection d'une nouvelle version, recharger après un court délai (sans clic utilisateur).
   useEffect(() => {
-    if (!needRefresh || !updateSWRef.current) return;
+    if (staging || !needRefresh || !updateSWRef.current) return;
     autoReloadTimerRef.current = setTimeout(() => {
       autoReloadTimerRef.current = null;
       updateSWRef.current?.();
@@ -50,6 +53,10 @@ const App: React.FC = () => {
   }, [needRefresh]);
 
   const handleUpdateClick = () => {
+    if (staging) {
+      window.location.reload();
+      return;
+    }
     if (autoReloadTimerRef.current) {
       clearTimeout(autoReloadTimerRef.current);
       autoReloadTimerRef.current = null;
@@ -74,7 +81,7 @@ const App: React.FC = () => {
         needRefresh={needRefresh}
         onUpdateClick={handleUpdateClick}
         onDismiss={handleDismiss}
-        autoReloadDelayMs={AUTO_RELOAD_DELAY_MS}
+        autoReloadDelayMs={staging ? undefined : AUTO_RELOAD_DELAY_MS}
       />
       <GlobalConnectionBanner />
       <EnvironmentIndicator info={environmentInfo} />
