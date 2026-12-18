@@ -52,6 +52,13 @@ async function test() {
     await assertFails(getDoc(doc(b,agency+"/reservations/r")));
     await assertFails(setDoc(doc(b,agency+"/users/agent"),{role:"guichetier"}));
     const accountant=actor("b","agency_accountant"),escale=actor("b","escale_manager");
+    // A generic financial key must not bypass the atomic transaction checks.
+    for (const key of ["agency_transfer_forged", "remittance_forged", "payment_received_forged"]) {
+      await assertFails(setDoc(doc(accountant, "companies/b/financialTransactionIdempotency/"+key),
+        {transactionId:"unlinked", createdAt:serverTimestamp()}));
+      await assertFails(setDoc(doc(actor("a","agency_accountant"), "companies/a/financialTransactionIdempotency/"+key),
+        {transactionId:"unlinked", createdAt:serverTimestamp()}));
+    }
     for(const path of ["shifts","courierSessions"]){
       await assertFails(getDocs(collection(accountant,agency+"/"+path)));
       await assertFails(getDocs(collection(escale,agency+"/"+path)));

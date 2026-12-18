@@ -1,5 +1,22 @@
 # Teliya — Plan de validation Staging et de publication
 
+## v0.1.0-rc.4 — Contrôle obligatoire avant activation sur teliya-staging-36e37
+
+Cette procédure remplace l’étape de publication des règles de rc.2. La marketplace est publique, avec les espaces professionnels protégés. Ne jamais créer une release de secours en cas d’échec du PATCH.
+
+1. Depuis les sources propres du tag, utiliser Java 21, le JAR officiel de l’émulateur Firestore 1.19.8 et Groovy 4.0.24 (org.apache.groovy:groovy) hors dépôt. Sous PowerShell, définir `$groovy` et `$firestore` avec les chemins absolus des deux JAR, puis exécuter le contrôle ci-dessous. Il ne contacte aucun service.
+
+```powershell
+java '-Duser.language=en' '-Duser.country=US' -cp "$groovy;$firestore" groovy.ui.GroovyMain scripts/check-firestore-size.groovy firestore.rules
+if ($LASTEXITCODE -ne 0) { throw 'Arrêt avant activation' }
+```
+
+2. Conserver le SHA-256 des sources et le nombre d’octets. Le contrôle local sérialise le programme V1 en gardant les positions des expressions allow. Il reproduit les 252 087 octets de la release Staging antérieure et mesure 313 730 octets sur rc.3 contre 313 738 côté Firebase. Bloquer au-dessus de 220 000 octets ou en cas de diagnostic. Le service exige strictement moins de 256 000 octets. `projects.test` retourne les diagnostics sans la taille de la future release.
+3. Exiger les suites isolées, le contrôle des chemins et des opérations, la compilation distante sans diagnostic, la sauvegarde, la maintenance et la vérification de la release courante. Créer le ruleset immuable uniquement sur Staging, relire sa source et contrôler le SHA. Mettre à jour uniquement `rulesetName` de `projects/teliya-staging-36e37/releases/cloud.firestore` par PATCH avec `updateMask=rulesetName`. Ne jamais supprimer la release. Si refus, conserver la maintenance et relever l’erreur du PATCH.
+4. Relire la release, le ruleset et `cloud.firestore:getExecutable` en V1. Vérifier l’empreinte et compter les octets après décodage base64. Arrêter pour toute divergence non expliquée ou tout refus inattendu. Contrôler les accès anonymes, les droits administrateur et l’isolation avant la migration décrite plus bas. Ne publier Hosting qu’après simulation, publication contrôlée et nouvelle simulation. Utiliser le build rc.4 sans l’outil de migration.
+
+La variante rc.4 mesure 218 912 octets localement. Les 13 suites de règles, 184 tests unitaires et 3 scénarios catalogue et Marketplace passent. Les 127 chemins et 323 clauses hors refus constants sont conservés. Les refus constants redondants reposent sur le refus par défaut. Les transferts bancaires ont une validation réservée et les clés génériques des agents exigent une transaction associée. Le scénario Premium conditionné par TELIYA_RC_AUTH reste exclu de cette exécution car il crée un compte Auth et une compagnie. Ne pas assimiler cette exclusion à une validation de bout en bout.
+
 ## Décision de recette v0.1.0-rc.2 — 17 décembre 2026
 
 **GO technique conditionnel pour une recette Staging contrôlée** après autorisation séparée. Cette entrée remplace les verdicts préparatoires ci-dessous. La publication et la migration ne sont pas exécutées. Aucune ouverture au public ni promotion Production. Le SHA du tag annoté est résolu par `git rev-parse 'v0.1.0-rc.2^{commit}'`. Branche refactor/commercial-v2-restoration. Les deux modifications Routes réseau restent hors candidat.
