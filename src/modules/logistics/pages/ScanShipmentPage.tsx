@@ -13,7 +13,7 @@ import { markReadyForPickup } from "../services/markReadyForPickup";
 import { confirmPickup } from "../services/confirmPickup";
 import { confirmShipmentArrivalValidation } from "../services/shipmentArrivalControlService";
 import { formatFrenchDateTime } from "@/shared/date/fmtFrench";
-import { buildPublicTrackWebUrl } from "../utils/shipmentTrackingCrypto";
+import { buildPublicTrackUrl } from "../utils/shipmentTrackingCrypto";
 
 /** Rôles pouvant ouvrir un colis de n’importe quelle agence de la compagnie (scan / recherche). */
 const COMPANY_WIDE_SCAN = new Set<Role>([
@@ -34,9 +34,9 @@ function canAccessShipmentForScan(role: Role | undefined, userAgencyId: string, 
 function buildArrivalWhatsAppHref(s: Shipment, destAgencyLabel: string, origin: string): string | null {
   const phoneDigits = String(s.receiver?.phone ?? "").replace(/\D/g, "");
   const pid = s.trackingPublicId?.trim();
-  if (!phoneDigits || !pid) return null;
+  if (!phoneDigits || !pid || !s.trackingToken) return null;
   const ref = s.shipmentNumber ?? s.shipmentId;
-  const trackUrl = buildPublicTrackWebUrl(origin, pid);
+  const trackUrl = buildPublicTrackUrl(origin, pid, s.trackingToken);
   const place = destAgencyLabel.trim() || "l’agence de destination";
   const line =
     s.currentStatus === "READY_FOR_PICKUP"

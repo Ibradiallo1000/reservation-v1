@@ -184,13 +184,18 @@ service cloud.firestore {
           )))
         );
     }
+    // Evaluate the same role sources once for groups of roles.
+    function hasAnyStaffRole(roles) {
+      let path = /databases/$(database)/documents/users/$(request.auth.uid);
+      let data = exists(path) ? get(path).data : {};
+      let docRoles = data.get('roles', []);
+      let claims = request.auth.token.get('roles', []);
+      return data.get('role','') in roles || request.auth.token.get('role','') in roles
+        || (docRoles is list && docRoles.hasAny(roles))
+        || (claims is list && claims.hasAny(roles));
+    }
     function isComptable() {
-      return isAuth() && (
-        hasUserRole('agency_accountant') ||
-        hasUserRole('comptable') ||
-        hasUserRole('Comptable') ||
-        hasUserRole('admin_compagnie')
-      );
+      return isAuth() && hasAnyStaffRole(['agency_accountant','comptable','Comptable','admin_compagnie']);
     }
     function isGuichetier() {
       return isAuth() && hasUserRole('guichetier');
@@ -220,11 +225,7 @@ service cloud.firestore {
       return isAuth() && hasUserRole('agency_fleet_controller');
     }
     function isAgencyManager() {
-      return isAuth() && (
-        hasUserRole('chefAgence') ||
-        hasUserRole('chefagence') ||
-        hasUserRole('admin_compagnie')
-      );
+      return isAuth() && hasAnyStaffRole(['chefAgence','chefagence','admin_compagnie']);
     }
     function isEscaleManager() {
       return isAuth() && hasUserRole('escale_manager');
@@ -530,7 +531,7 @@ function operatorDigitalCanRejectOnlineReservation(companyId, agencyId) {
     }
     /* Escale roles: allow read company data (agences, routes, stops) when their agency is under this company. */
     function escaleUserCanReadCompany(companyId) {
-      return isAuth() && (getUserRole() == 'escale_agent' || getUserRole() == 'escale_manager')
+      return isAuth() && userCompanyId() == companyId && (getUserRole() == 'escale_agent' || getUserRole() == 'escale_manager')
         && getUserAgencyId() != ''
         && exists(/databases/$(database)/documents/companies/$(companyId)/agences/$(getUserAgencyId()));
     }
@@ -633,7 +634,7 @@ function operatorDigitalCanRejectOnlineReservation(companyId, agencyId) {
      * users/{uid}.companyId est absent ou desynchronise mais agencyId est correct.
      */
     function userAgencyBelongsToCompany(companyId) {
-      return isAuth() && getUserAgencyId() != ''
+      return isAuth() && userCompanyId() == companyId && getUserAgencyId() != ''
         && exists(/databases/$(database)/documents/companies/$(companyId)/agences/$(getUserAgencyId()));
     }
     /**
@@ -759,11 +760,7 @@ function operatorDigitalCanRejectOnlineReservation(companyId, agencyId) {
         && validPendingPaymentValidationPayload(companyId);
     }
     function isHeadOfficeFinanceRole() {
-      return hasUserRole('admin_compagnie') ||
-        hasUserRole('company_ceo') ||
-        hasUserRole('company_accountant') ||
-        hasUserRole('financial_director') ||
-        hasUserRole('admin_platforme');
+      return hasAnyStaffRole(['admin_compagnie','company_ceo','company_accountant','financial_director','admin_platforme']);
     }
     function canAccessSensitiveCompanyFinance(companyId) {
       return isAuth()
@@ -1930,7 +1927,7 @@ function agencyAccountantCanPostCashBalance(companyId, accountId, isCreate) {
       return isAuth() && (
         userCompanyId() == companyId ||
         getUserRole() == 'admin_platforme' ||
-        getUserRole() == 'admin_compagnie' ||
+        // A director has access only through the company match above.
         (isResponsableLogistique() && userCompanyId() == companyId)
       );
     }
@@ -2965,13 +2962,13 @@ function agencyAccountantCanPostCashBalance(companyId, accountId, isCreate) {
             request.resource.data.get('role', '') != 'chefAgence'
             || getUserRole() == 'admin_compagnie'
             || getUserRole() == 'admin_platforme'
-          )) || (canManageAgencyTeam(agencyId) && request.resource.data.get('role', '') != 'chefAgence');
+          )) || (userCompanyId() == companyId && canManageAgencyTeam(agencyId) && request.resource.data.get('role', '') != 'chefAgence');
           allow update: if (isAuth() && (userCompanyId() == companyId || getUserRole() == 'admin_platforme') && (
             !request.resource.data.diff(resource.data).affectedKeys().hasAny(['role'])
             || request.resource.data.get('role', '') != 'chefAgence'
             || getUserRole() == 'admin_compagnie'
             || getUserRole() == 'admin_platforme'
-          )) || (canManageAgencyTeam(agencyId) && (
+          )) || (userCompanyId() == companyId && canManageAgencyTeam(agencyId) && (
             !request.resource.data.diff(resource.data).affectedKeys().hasAny(['role'])
             || request.resource.data.get('role', '') != 'chefAgence'
           ));
@@ -3352,7 +3349,7 @@ function agencyAccountantCanPostCashBalance(companyId, accountId, isCreate) {
              (publicToken / publicUrl ; updatedAt optionnel pour conformite)
           ============================= */
           allow update: if (
-            request.auth == null &&
+            request.auth == null && !('publicToken' in resource.data) && !('publicUrl' in resource.data) &&
             resource.data.canal == "en_ligne" &&
             reservationAwaitingOnlinePaymentProof() &&
             (
@@ -3376,18 +3373,7 @@ function agencyAccountantCanPostCashBalance(companyId, accountId, isCreate) {
           allow update: if operatorDigitalCanRejectOnlineReservation(companyId, agencyId);
           allow update: if operatorDigitalCanFinalizeOnlineReservation(companyId, agencyId);
 
-          /* Embarquement mobile: autoriser update cible meme si shift valide.
-             Necessaire pour scan terrain (boardingStatus/journeyStatus + audit). */
-          allow update: if request.auth != null
-            && request.auth.uid == "jckg193rHpbysYShk5ZcUDDSSyF3"
-            && companyId == "e1zx7bz0Pl1IPVPt2ne4"
-            && agencyId == "lYAeJSWBrlybs2k9Rspf"
-            && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
-              "boardingStatus",
-              "statutEmbarquement",
-              "controleurId",
-              "checkInTime"
-            ]);
+          // Boarding is authorized by role and tenant, never by a fixed user ID.
           allow update: if canBoardingOfficerOperateReservation(companyId, agencyId);
 
           /* Phase B — Utilisateurs internes : transition de statut autorisee par role ;
@@ -3449,11 +3435,8 @@ function agencyAccountantCanPostCashBalance(companyId, accountId, isCreate) {
         }
 
         match /shifts/{shiftId} {
-          allow get, list: if isAuth() && (userCompanyId() == companyId || getUserRole() == 'admin_platforme'
-            || isComptable()
-            || ((getUserRole() == 'escale_agent' || getUserRole() == 'escale_manager') && agencyId == getUserAgencyId()));
-          allow create: if isAuth() && (userCompanyId() == companyId || userAgencyBelongsToCompany(companyId) || getUserRole() == 'admin_platforme'
-            || ((getUserRole() == 'escale_agent' || getUserRole() == 'escale_manager') && agencyId == getUserAgencyId()))
+          allow get, list: if canReadCompanyData(companyId);
+          allow create: if canReadCompanyData(companyId)
             && request.resource.data.get('companyId', '') == companyId
             && request.resource.data.get('agencyId', '') == agencyId
             && request.resource.data.get('userId', '').size() > 0
@@ -3470,7 +3453,7 @@ function agencyAccountantCanPostCashBalance(companyId, accountId, isCreate) {
               (request.resource.data.status != 'validated_agency' || ((isAgencyManager() || isComptable()) && getUserAgencyId() == agencyId)) &&
               (request.resource.data.status != 'validated' || (isAgencyManager() && getUserAgencyId() == agencyId))
             )
-            || (isEscaleManager() && agencyId == getUserAgencyId() && resource.data.status == 'pending' && request.resource.data.status == 'active')
+            || (isEscaleManager() && userCompanyId() == companyId && agencyId == getUserAgencyId() && resource.data.status == 'pending' && request.resource.data.status == 'active')
           )
           && request.resource.data.get('companyId', '') == companyId
           && request.resource.data.get('agencyId', '') == agencyId;
@@ -3527,14 +3510,14 @@ match /shiftReports/{reportId} {
       )
     )
   )
-  || (isEscaleManager() && agencyId == getUserAgencyId());
+  || (isEscaleManager() && userCompanyId() == companyId && agencyId == getUserAgencyId());
 
   allow delete: if false;
 }
 
         /* Courier sessions (agency-scoped, Ticket-like lifecycle) */
         match /courierSessions/{sessionId} {
-          allow get, list: if isAuth() && (userCompanyId() == companyId || getUserRole() == 'admin_platforme' || isComptable());
+          allow get, list: if canReadCompanyData(companyId);
           allow create: if isAuth() && (userCompanyId() == companyId || getUserRole() == 'admin_platforme');
           allow update: if (isAuth() && (userCompanyId() == companyId || getUserRole() == 'admin_platforme'))
             || courierSessionAccountantValidationOk(companyId, agencyId);
@@ -4558,11 +4541,7 @@ match /accounts/{accountId} {
             )
           )
         );
-        allow list: if request.auth != null && (
-          request.auth.token.role == 'admin_platforme' ||
-          request.auth.token.companyId != null ||
-          request.auth.token.compagnieId != null
-        );
+        allow list: if canReadCompanyData(companyId);
         allow create, update, delete: if isAuth() && (userCompanyId() == companyId || getUserRole() == 'admin_platforme');
       }
 
@@ -4762,12 +4741,7 @@ match /accounts/{accountId} {
       /* Collection group reservations : lecture pour admin, meme compagnie (companyId/compagnieId), ou meme agence (guichetier, chefAgence, etc.). */
     match /{path=**}/reservations/{reservationId} {
       allow get: if (
-        isAuth() && (
-          getUserRole() == 'admin_platforme'
-          || resource.data.get('companyId', '') == userCompanyId()
-          || resource.data.get('compagnieId', '') == userCompanyId()
-          || (getUserAgencyId() != '' && resource.data.get('agencyId', '') == getUserAgencyId())
-        )
+        isPlatformAdmin() || (isAuth() && userCompanyId() != '' && resource.data.get('companyId', '') == userCompanyId())
       )
       || (
         request.auth == null
@@ -4782,34 +4756,37 @@ match /accounts/{accountId} {
         )
       );
 
-      allow list: if request.auth != null && (
-        request.auth.token.role == 'admin_platforme'
-        || request.auth.token.companyId != null
-        || request.auth.token.compagnieId != null
-        || userCompanyId() != ''
-        || hasUserRole('operator_digital')
-      );
+      allow list: if isPlatformAdmin() || (isAuth() && userCompanyId() != '' && resource.data.companyId == userCompanyId());
     }
 
     /* Collection group dailyStats (e.g. CompanyFinancesPage). CEO / platform: same-tenant by document companyId. */
     match /{path=**}/dailyStats/{dateId} {
       allow get: if isAuth() && (
         getUserRole() == 'admin_platforme' ||
-        resource.data.get('companyId', '') == userCompanyId()
+        (userCompanyId() != '' && resource.data.get('companyId', '') == userCompanyId())
       );
-      allow list: if request.auth != null && (
-        request.auth.token.role == 'admin_platforme' ||
-        request.auth.token.companyId != null ||
-        request.auth.token.compagnieId != null
-      );
+      allow list: if isPlatformAdmin() || (isAuth() && userCompanyId() != '' && resource.data.companyId == userCompanyId());
     }
 
-    /* Suivi colis public : lecture pour tous ; ecriture par utilisateurs de la meme compagnie (sync depuis l'app). */
+    // One unguessable lookup, encrypted payload only. Never expose a legacy plaintext row.
     match /publicShipmentTrack/{trackId} {
-      allow get, list: if true;
-      allow create: if isAuth() && userCompanyId() == request.resource.data.companyId;
-      allow update: if isAuth() && userCompanyId() == resource.data.companyId;
-      allow delete: if false;
+      function sealed(d) {
+        return trackId.matches('[A-Za-z0-9_-]{12,128}')
+          && d.keys().hasOnly(['companyId','version','iv','ciphertext','updatedAt'])
+          && d.companyId is string && d.companyId.size() > 0
+          && d.version == 3 && d.iv is bytes && d.iv.size() == 12
+          && d.ciphertext is bytes && d.ciphertext.size() > 16 && d.ciphertext.size() <= 65536
+          && d.updatedAt is timestamp;
+      }
+      function writer(d) {
+        return isAuth() && userCompanyId() == d.companyId && !isResponsableLogistique()
+          && d.updatedAt == request.time && sealed(d);
+      }
+      allow get: if sealed(resource.data);
+      allow list, delete: if false;
+      allow create: if writer(request.resource.data);
+      allow update: if resource.data.companyId == request.resource.data.companyId
+        && writer(request.resource.data);
     }
 
     /* =====================
@@ -4875,14 +4852,15 @@ match /accounts/{accountId} {
     ===================== */
     match /companies/{companyId}/counters/byTrip/trips/{tripInstanceId} {
       allow get: if true;
-      allow create: if (isAuth() && (userCompanyId() == companyId || getUserRole() == 'admin_platforme'))
-        || (request.auth == null
-          && request.resource.data.keys().hasOnly(['lastSeq', 'updatedAt'])
-          && request.resource.data.get('lastSeq', 0) is int);
-      allow update: if (isAuth() && (userCompanyId() == companyId || getUserRole() == 'admin_platforme'))
-        || (request.auth == null
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lastSeq', 'updatedAt'])
-          && request.resource.data.get('lastSeq', 0) is int);
+      function validSequence(n) {
+        return (request.auth == null || userCompanyId() == companyId || getUserRole() == 'admin_platforme')
+          && request.resource.data.lastSeq is int && request.resource.data.lastSeq == n
+          && request.resource.data.updatedAt is timestamp;
+      }
+      allow create: if validSequence(1)
+        && request.resource.data.keys().hasOnly(['lastSeq','updatedAt']);
+      allow update: if validSequence(resource.data.lastSeq + 1)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lastSeq','updatedAt']);
       allow delete: if false;
     }
 

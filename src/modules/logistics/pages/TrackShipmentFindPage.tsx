@@ -20,8 +20,7 @@ export default function TrackShipmentFindPage() {
       const idx = parts.indexOf("track");
       if (idx >= 0 && parts[idx + 1]) {
         setPublicId(decodeURIComponent(parts[idx + 1]!));
-        const t = u.searchParams.get("token");
-        if (t) setToken(t);
+        setToken(new URLSearchParams(u.hash.slice(1)).get("token") || u.searchParams.get("token") || "");
       }
     } catch {
       /* ignore */
@@ -32,20 +31,15 @@ export default function TrackShipmentFindPage() {
     e.preventDefault();
     const id = publicId.trim();
     const tok = token.trim();
-    if (!id) return;
-    if (tok) {
-      navigate(`/track/${encodeURIComponent(id)}?token=${encodeURIComponent(tok)}`);
-    } else {
-      navigate(`/track/${encodeURIComponent(id)}`);
-    }
+    if (!id || !tok) return;
+    navigate(`/track/${encodeURIComponent(id)}#token=${encodeURIComponent(tok)}`);
   };
 
   return (
     <div className="mx-auto min-h-[60vh] max-w-md px-4 py-10">
       <h1 className="text-xl font-bold text-gray-900 dark:text-gray-100">Suivre un envoi</h1>
       <p className="mt-2 text-sm text-gray-600 dark:text-gray-400">
-        Saisissez l&apos;identifiant de suivi (QR sans code). Ensuite, sur la page suivante : 4 derniers chiffres du
-        téléphone du destinataire ou code ticket. Vous pouvez aussi coller un lien complet avec code.
+        Collez le lien complet du reçu ou saisissez l&apos;identifiant de suivi et son code confidentiel.
       </p>
 
       <div className="mt-6 rounded-lg border border-gray-200 bg-white p-4 dark:border-gray-700 dark:bg-gray-900">
@@ -56,7 +50,7 @@ export default function TrackShipmentFindPage() {
           onBlur={applyParsedUrl}
           rows={2}
           className="mt-1 w-full rounded-md border border-gray-300 px-2 py-1.5 text-sm dark:border-gray-600 dark:bg-gray-950"
-          placeholder="https://…/track/…?token=…"
+          placeholder="https://…/track/…#token=…"
         />
         <button
           type="button"
@@ -78,7 +72,7 @@ export default function TrackShipmentFindPage() {
           />
         </div>
         <div>
-          <label className="block text-xs font-semibold uppercase text-gray-500">Code confidentiel (optionnel)</label>
+          <label className="block text-xs font-semibold uppercase text-gray-500">Code confidentiel</label>
           <input
             value={token}
             onChange={(e) => setToken(e.target.value)}
@@ -89,7 +83,7 @@ export default function TrackShipmentFindPage() {
         </div>
         <button
           type="submit"
-          disabled={!publicId.trim()}
+          disabled={!publicId.trim() || !token.trim()}
           className="w-full rounded-lg bg-orange-600 py-2.5 text-sm font-semibold text-white disabled:opacity-50 dark:bg-orange-500"
         >
           Continuer

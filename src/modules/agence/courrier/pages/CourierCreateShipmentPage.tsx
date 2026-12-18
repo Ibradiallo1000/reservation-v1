@@ -34,7 +34,7 @@ import {
 import { User, UserRoundCheck } from "lucide-react";
 import { useCourierWorkspace } from "../context/CourierWorkspaceContext";
 import { decrementParcelCount } from "@/modules/compagnie/tripInstances/tripInstanceService";
-import { buildPublicTrackWebUrl } from "@/modules/logistics/utils/shipmentTrackingCrypto";
+import { buildPublicTrackUrl } from "@/modules/logistics/utils/shipmentTrackingCrypto";
 import { ensureShipmentTracking } from "@/modules/logistics/services/ensureShipmentTracking";
 import { cn } from "@/lib/utils";
 import { offlineStorageService } from "@/modules/offline/services/offlineStorageService";
@@ -1345,8 +1345,8 @@ export default function CourierCreateShipmentPage() {
     ? destinationAgencyName(lastCreatedShipment.destinationAgencyId ?? "")
     : "";
   const trackWebUrl =
-    lastCreatedShipment?.trackingPublicId && typeof window !== "undefined"
-      ? buildPublicTrackWebUrl(window.location.origin, lastCreatedShipment.trackingPublicId)
+    lastCreatedShipment?.trackingPublicId && lastCreatedShipment.trackingToken && typeof window !== "undefined"
+      ? buildPublicTrackUrl(window.location.origin, lastCreatedShipment.trackingPublicId, lastCreatedShipment.trackingToken)
       : null;
 
   const receiverWhatsAppDigits = useMemo(() => {
